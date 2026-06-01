@@ -19,13 +19,21 @@ export interface ExecutePythonParams {
 }
 
 export interface TriggerCheckpointQuizParams {
-  /** Title shown at the top of the quiz overlay. */
+  /** Title shown at the top of the quiz card. */
   title: string;
-  /** Question prompt shown to the learner. */
-  question: string;
-  /** Multiple-choice options rendered as buttons. */
-  options: string[];
+  /** Preferred: an array of questions for a multi-question quiz (aim for 5). */
+  questions?: TriggerCheckpointQuizQuestion[];
+  /** Fallback: a single question (for backward compat). */
+  question?: string;
+  /** Multiple-choice options shown for each question. */
+  options?: string[];
   /** Index of the correct option in the options array. */
+  correctIndex?: number;
+}
+
+export interface TriggerCheckpointQuizQuestion {
+  question: string;
+  options: string[];
   correctIndex: number;
 }
 
@@ -121,24 +129,53 @@ export const aiTools: ChatCompletionTool[] = [
     function: {
       name: 'trigger_checkpoint_quiz',
       description:
-        'Pause chat streaming to show a multiple-choice knowledge check overlay. Use after teaching a concept when you need the learner to confirm understanding.',
+        'Pause chat streaming to show a multiple-choice knowledge check overlay with 5 questions. Use after teaching a concept when you need the learner to confirm understanding.',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
           title: { type: 'string', description: 'Headline for the quiz card.' },
-          question: { type: 'string', description: 'Question prompt text.' },
+          questions: {
+            type: 'array',
+            description:
+              'Array of quiz questions (aim for exactly 5). Each question should test a distinct concept from the lesson.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                question: {
+                  type: 'string',
+                  description: 'The question text (supports LaTeX/math notation).',
+                },
+                options: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'Answer choices. Include one clearly correct answer and 3 plausible distractors.',
+                },
+                correctIndex: {
+                  type: 'number',
+                  description: 'Zero-based index of the correct option in the options array.',
+                },
+              },
+              required: ['question', 'options', 'correctIndex'],
+            },
+          },
+          // Legacy single-question fallback fields (prefer using questions[] above).
+          question: {
+            type: 'string',
+            description: 'Question text (legacy, use questions[] instead).',
+          },
           options: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Multiple-choice answers, displayed in order.',
+            description: 'Answer choices (legacy, use questions[].options instead).',
           },
           correctIndex: {
             type: 'number',
-            description: 'Index of the correct option in the options array.',
+            description: 'Correct option index (legacy, use questions[].correctIndex instead).',
           },
         },
-        required: ['title', 'question', 'options', 'correctIndex'],
+        required: ['title'],
       },
     },
   },

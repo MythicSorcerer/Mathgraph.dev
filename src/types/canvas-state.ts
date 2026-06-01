@@ -19,13 +19,29 @@ export interface HighlightedCoordinate extends GraphCoordinate {
   label?: string;
 }
 
-export interface QuizState {
-  isActive: boolean;
-  title: string;
+export interface QuizQuestion {
   question: string;
   options: string[];
   correctIndex: number;
+}
+
+export interface QuizState {
+  isActive: boolean;
+  title: string;
+  // Single-question fields (kept for backward compat with older tool calls)
+  question?: string;
+  options?: string[];
+  correctIndex?: number;
   selectedIndex?: number;
+  // Multi-question format (preferred)
+  questions: QuizQuestion[];
+  // Which question the user is currently viewing
+  currentIndex: number;
+  // The user's answers: answers[i] = user's selected index for questions[i]
+  // undefined means unanswered
+  answers: (number | undefined)[];
+  // Final score set once all questions are answered
+  score: number | null;
 }
 
 export interface CanvasState {

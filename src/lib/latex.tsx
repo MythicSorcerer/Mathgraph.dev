@@ -1,0 +1,84 @@
+"use client";
+
+// Renders a string that may contain inline LaTeX math (e.g. "$x^2$" or
+// "At $x=1$, $y=1$") into HTML with KaTeX rendering for the math portions.
+// Plain text sections are left as-is.
+
+import { useMemo } from "react";
+import katex from "katex";
+
+type Props = {
+  text: string;
+  className?: string;
+};
+
+function renderToString(latex: string, displayMode: boolean): string {
+  return katex.renderToString(latex, {
+    displayMode,
+    throwOnError: false,
+    errorColor: "#f87171",
+  });
+}
+
+// Split "At $x=1$, $y=1$" into parts: ["At ", {latex:"x=1"}, ", ", {latex:"y=1"}]
+type Part =
+  | { type: "text"; content: string }
+  | { type: "math"; latex: string; display: boolean };
+
+// Convert markdown to HTML (bold, italic, inline code, line breaks).
+function renderMarkdown(text: string): string {
+  return text
+    .replace(/`([^`]+)`/g, "<code class=\"bg-slate-700 rounded px-1 py-0.5 text-xs font-mono\">$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>")
+    .replace(/_([^_]+)_/g, "<em>$1</em>")
+    .replace(/\n/g, "<br>");
+}
+
+function parseLatexParts(raw: string): Part[] {
+  const parts: Part[] = [];
+  const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(raw)) !== null) {
+    const before = raw.slice(lastIndex, match.index);
+    if (before) parts.push({ type: "text", content: before });
+
+    const display = !!match[1];
+    const latex = display ? match[1]! : match[2]!;
+    parts.push({ type: "math", latex, display });
+    lastIndex = match.index + match[0].length;
+  }
+
+  const tail = raw.slice(lastIndex);
+  if (tail) parts.push({ type: "text", content: tail });
+
+  return parts;
+}
+
+export default function LatexText({ text, className }: Props) {
+  const html = useMemo(() => {
+    const parts = parseLatexParts(text);
+    return parts
+      .map((part) => {
+        if (part.type === "text") {
+          return renderMarkdown(part.content);
+        }
+        const rendered = renderToString(part.latex, part.display);
+        // Wrap display math in a centered block.
+        if (part.display) {
+          return `<div class="katex-display-block my-1">${rendered}</div>`;
+        }
+        return `<span class="katex-inline">${rendered}</span>`;
+      })
+      .join("");
+  }, [text]);
+
+  return (
+    <span
+      className={className}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}

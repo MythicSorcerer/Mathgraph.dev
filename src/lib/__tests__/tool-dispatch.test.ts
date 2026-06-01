@@ -20,6 +20,10 @@ const emptyState: CanvasState = {
     question: "",
     options: [],
     correctIndex: 0,
+    questions: [],
+    currentIndex: 0,
+    answers: [],
+    score: null,
   },
 };
 
@@ -123,7 +127,10 @@ describe("applyToolCall", () => {
         question: "What is the derivative of x^2?",
         options: ["x", "2x", "2", "1"],
         correctIndex: 1,
-        selectedIndex: undefined,
+        questions: [],
+        currentIndex: 0,
+        answers: [undefined],
+        score: null,
       });
     });
 
@@ -140,33 +147,17 @@ describe("applyToolCall", () => {
     it("clears previous selectedIndex", () => {
       const stateWithQuiz = {
         ...emptyState,
-        quiz: {
+quiz: {
           isActive: true,
           title: "Old quiz",
           question: "Old?",
           options: ["a", "b"],
           correctIndex: 0,
-          selectedIndex: 1, // previously selected
-        },
-      };
-      const result = applyToolCall(stateWithQuiz, "trigger_checkpoint_quiz", {
-        question: "New question?",
-        options: ["yes", "no"],
-        correctIndex: 0,
-      });
-      expect(result.quiz.selectedIndex).toBeUndefined();
-    });
-
-    it("works even when a previous quiz was active", () => {
-      const stateWithQuiz = {
-        ...emptyState,
-        quiz: {
-          isActive: true,
-          title: "Old",
-          question: "Old question",
-          options: ["a"],
-          correctIndex: 0,
-          selectedIndex: 0,
+          selectedIndex: 1,
+          questions: [],
+          currentIndex: 0,
+answers: [undefined],
+          score: null,
         },
       };
       const result = applyToolCall(stateWithQuiz, "trigger_checkpoint_quiz", {

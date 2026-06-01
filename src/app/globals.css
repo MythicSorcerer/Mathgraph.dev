@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+/* KaTeX fonts and styles — loaded from the npm package so they work
+   offline and don't depend on a CDN. */
+@import "katex/dist/katex.min.css";
+
 /* Global resets and base styles.
    Most of the layout is driven by Tailwind utility classes, but a
    couple of things (full-height body, default text color) are
@@ -17,4 +21,12 @@ body {
   font-family: theme("fontFamily.sans");
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* KaTeX rendered math should inherit our text color. */
+.katex {
+  color: inherit;
+}
+.katex .mord {
+  color: inherit;
 }

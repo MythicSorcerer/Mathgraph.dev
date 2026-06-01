@@ -94,6 +94,36 @@ export function applyToolCall(
     }
 
     case "trigger_checkpoint_quiz": {
+      // Prefer the new multi-question format; fall back to legacy single-question.
+      const rawQuestions = args.questions;
+      if (Array.isArray(rawQuestions) && rawQuestions.length > 0) {
+        const questions: import("@/types/canvas-state").QuizQuestion[] = rawQuestions.map(
+          (q: unknown, i: number) => {
+            if (q && typeof q === "object") {
+              const obj = q as Record<string, unknown>;
+              return {
+                question: typeof obj.question === "string" ? obj.question : "",
+                options: asStringArray(obj.options, []),
+                correctIndex:
+                  typeof obj.correctIndex === "number" ? obj.correctIndex : 0,
+              };
+            }
+            return { question: "", options: [], correctIndex: 0 };
+          }
+        );
+        return {
+          ...prev,
+          quiz: {
+            isActive: true,
+            title: typeof args.title === "string" ? args.title : "Checkpoint",
+            questions,
+            currentIndex: 0,
+            answers: new Array(questions.length).fill(undefined),
+            score: null,
+          },
+        };
+      }
+      // Legacy single-question fallback.
       const options = asStringArray(args.options, []);
       const correctIndex =
         typeof args.correctIndex === "number" ? args.correctIndex : 0;
@@ -102,12 +132,14 @@ export function applyToolCall(
         quiz: {
           isActive: true,
           title: typeof args.title === "string" ? args.title : "Checkpoint",
-          question:
-            typeof args.question === "string" ? args.question : "",
+          question: typeof args.question === "string" ? args.question : "",
           options,
           correctIndex,
-          // Clear any previous selection so the new quiz starts fresh.
-          selectedIndex: undefined,
+          // Legacy fields still needed for single-question path.
+          questions: [],
+          currentIndex: 0,
+          answers: [undefined],
+          score: null,
         },
       };
     }

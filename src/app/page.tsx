@@ -8,6 +8,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import VisualCanvas from "@/components/VisualCanvas";
+import LatexText from "@/lib/latex";
 import { readSseEvents, type StreamEvent } from "@/lib/sse-parser";
 import { applyToolCall } from "@/lib/tool-dispatch";
 import type { CanvasState } from "@/types/canvas-state";
@@ -36,6 +37,10 @@ const initialCanvasState: CanvasState = {
     question: "",
     options: [],
     correctIndex: 0,
+    questions: [],
+    currentIndex: 0,
+    answers: [],
+    score: null,
   },
 };
 
@@ -309,6 +314,16 @@ export default function WorkspacePage() {
 
 // One chat bubble. Kept in this file for now because it's the only
 // place we render messages; if the chat gets richer we can split it out.
+function LoadingDots() {
+  return (
+    <span className="inline-flex items-center gap-1" aria-label="Loading">
+      <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+      <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse [animation-delay:0.2s]" />
+      <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse [animation-delay:0.4s]" />
+    </span>
+  );
+}
+
 function ChatBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
 
@@ -319,12 +334,16 @@ function ChatBubble({ message }: { message: ChatMessage }) {
           isUser ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-100"
         }`}
       >
-        {message.content || (message.isStreaming ? "..." : "")}
-        {message.isStreaming && message.content && (
-          <span
-            aria-hidden="true"
-            className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-slate-400 align-middle"
+        {isUser ? (
+          <span>{message.content || (message.isStreaming ? <LoadingDots /> : "")}</span>
+        ) : (
+          <LatexText
+            text={message.content || (message.isStreaming ? "" : "")}
+            className="whitespace-pre-wrap"
           />
+        )}
+        {message.isStreaming && !message.content && (
+          <LoadingDots />
         )}
         {message.wasAborted && (
           <span className="ml-2 text-xs text-slate-400">(stopped)</span>
