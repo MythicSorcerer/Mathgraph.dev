@@ -1,0 +1,167 @@
+import type { ChatCompletionTool } from 'openai/resources/chat/completions';
+
+export interface RenderGraphParams {
+  /** Multi-line formula strings to render, e.g. ["y = x^2", "y = sin(x)"] */
+  formulas: string[];
+  /** Optional grid coordinates to display as reference points on the graph. */
+  gridCoordinates?: { x: number; y: number }[];
+  /** Focused viewport range for the X axis. */
+  xRange?: { min: number; max: number };
+  /** Focused viewport range for the Y axis. */
+  yRange?: { min: number; max: number };
+}
+
+export interface ExecutePythonParams {
+  /** Python source code containing math logic to execute. */
+  code: string;
+  /** Optional list of variable bindings to inject into the sandbox. */
+  inputs?: Record<string, number>;
+}
+
+export interface TriggerCheckpointQuizParams {
+  /** Title shown at the top of the quiz overlay. */
+  title: string;
+  /** Question prompt shown to the learner. */
+  question: string;
+  /** Multiple-choice options rendered as buttons. */
+  options: string[];
+  /** Index of the correct option in the options array. */
+  correctIndex: number;
+}
+
+export interface HighlightGraphCoordinateParams {
+  /** X coordinate to highlight on the graph. */
+  x: number;
+  /** Y coordinate to highlight on the graph. */
+  y: number;
+  /** Optional animation style for the marker. */
+  animation?: 'pulse' | 'drop' | 'blink';
+}
+
+export const aiTools: ChatCompletionTool[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'render_graph',
+      description:
+        'Render or update the graph canvas with one or more math formulas and optional grid points. Use when the response requires plotting equations or adjusting the viewport focus ranges.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          formulas: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'List of formula strings to plot (one formula per line).',
+          },
+          gridCoordinates: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                x: { type: 'number' },
+                y: { type: 'number' },
+              },
+              required: ['x', 'y'],
+            },
+            description: 'Optional reference coordinates to render on the grid.',
+          },
+          xRange: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              min: { type: 'number' },
+              max: { type: 'number' },
+            },
+            required: ['min', 'max'],
+            description: 'Viewport bounds for the X axis.',
+          },
+          yRange: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              min: { type: 'number' },
+              max: { type: 'number' },
+            },
+            required: ['min', 'max'],
+            description: 'Viewport bounds for the Y axis.',
+          },
+        },
+        required: ['formulas'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'execute_python',
+      description:
+        'Execute Python math logic in the sandboxed worker and return console output. Use for calculations or symbolic steps that must be computed rather than explained.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          code: {
+            type: 'string',
+            description: 'Python code to run. Must be deterministic and math-focused.',
+          },
+          inputs: {
+            type: 'object',
+            additionalProperties: { type: 'number' },
+            description: 'Optional numeric inputs injected as variables.',
+          },
+        },
+        required: ['code'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'trigger_checkpoint_quiz',
+      description:
+        'Pause chat streaming to show a multiple-choice knowledge check overlay. Use after teaching a concept when you need the learner to confirm understanding.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          title: { type: 'string', description: 'Headline for the quiz card.' },
+          question: { type: 'string', description: 'Question prompt text.' },
+          options: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Multiple-choice answers, displayed in order.',
+          },
+          correctIndex: {
+            type: 'number',
+            description: 'Index of the correct option in the options array.',
+          },
+        },
+        required: ['title', 'question', 'options', 'correctIndex'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'highlight_graph_coordinate',
+      description:
+        'Drop or animate a visual marker at a specific coordinate on the graph. Use to emphasize a solution point or intersection on the canvas.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          x: { type: 'number', description: 'X coordinate to highlight.' },
+          y: { type: 'number', description: 'Y coordinate to highlight.' },
+          animation: {
+            type: 'string',
+            enum: ['pulse', 'drop', 'blink'],
+            description: 'Optional animation style for the marker.',
+          },
+        },
+        required: ['x', 'y'],
+      },
+    },
+  },
+];
