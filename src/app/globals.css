@@ -1,0 +1,20 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Global resets and base styles.
+   Most of the layout is driven by Tailwind utility classes, but a
+   couple of things (full-height body, default text color) are
+   easier to set here so every page inherits them. */
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background-color: theme("colors.slate.950");
+  color: theme("colors.slate.100");
+  font-family: theme("fontFamily.sans");
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
