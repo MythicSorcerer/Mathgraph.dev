@@ -37,7 +37,7 @@ function renderMarkdown(text: string): string {
 
 function parseLatexParts(raw: string): Part[] {
   const parts: Part[] = [];
-  const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+  const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\(([^\\)\n]+?)\\\)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -45,9 +45,10 @@ function parseLatexParts(raw: string): Part[] {
     const before = raw.slice(lastIndex, match.index);
     if (before) parts.push({ type: "text", content: before });
 
-    const display = !!match[1];
-    const latex = display ? match[1]! : match[2]!;
-    parts.push({ type: "math", latex, display });
+    const isDisplay = !!match[1];
+    const isParen = !!match[3];
+    const latex = isDisplay ? match[1]! : isParen ? match[3]! : match[2]!;
+    parts.push({ type: "math", latex, display: isDisplay });
     lastIndex = match.index + match[0].length;
   }
 
