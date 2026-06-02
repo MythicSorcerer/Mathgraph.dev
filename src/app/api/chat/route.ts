@@ -1,13 +1,9 @@
 // The chat API route. Receives an OpenAI-shaped { messages } payload,
 // asks the model for a tool-aware completion, and streams a sequence
-// of SSE events back to the browser:
+// of SSE events back to the browser.
 //
-//   data: {"type":"text","content":"..."}\n\n
-//   data: {"type":"tool_call","name":"render_graph","arguments":{...}}\n\n
-//   data: {"type":"done"}\n\n
-//
-// The client (page.tsx + sse-parser) consumes these to update the
-// chat transcript and the shared canvas state.
+// For Featherless: uses native OpenAI tool-calling.
+// For Cerebras: parses tool calls from text response using {{tool:...}} format.
 
 import type {
   ChatCompletionChunk,
@@ -18,28 +14,21 @@ import type {
 import { aiTools } from "@/lib/ai-tools";
 import { getModel, getOpenAIClient, getProvider } from "@/lib/openai-server";
 
-// Force the Node.js runtime. The OpenAI SDK uses Node-only APIs
-// (http.Agent, etc.) and won't run on the edge.
 export const runtime = "nodejs";
-// Allow up to 60 seconds for a long response. Adjust if you find the
-// model regularly streams longer than this.
-export const maxDuration = 60;
+export const maxDuration = 120;
 
-type ToolResult = {
-  toolName: string;
-  payload: Record<string, unknown>;
-};
-
-// The set of event shapes we stream to the client. Kept in sync with
-// StreamEvent in src/lib/sse-parser.ts.
 type StreamEvent =
   | { type: "text"; content: string }
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; name: string; status: string }
+  | { type: "tool_result"; name: "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate"; status: string }
   | { type: "done" }
   | { type: "error"; message: string };
 
-// Wrap a tool result in the message shape the OpenAI Chat API expects.
+type ToolResult = {
+  toolName: "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate";
+  payload: Record<string, unknown>;
+};
+
 function buildToolMessage(
   toolCallId: string,
   result: ToolResult
@@ -51,9 +40,6 @@ function buildToolMessage(
   };
 }
 
-// Run a single tool call. Right now every tool just acknowledges
-// ("queued") and forwards the parsed arguments; the real workers
-// (graph renderer, Python sandbox, etc.) plug in here later.
 async function executeToolCall(toolCall: {
   id: string;
   function: { name: string; arguments: string };
@@ -69,13 +55,13 @@ async function executeToolCall(toolCall: {
     case "trigger_checkpoint_quiz":
     case "highlight_graph_coordinate":
       result = {
-        toolName: name,
+        toolName: name as "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate",
         payload: { status: "queued", instructions: parsedArgs },
       };
       break;
     default:
       result = {
-        toolName: name,
+        toolName: name as "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate",
         payload: {
           status: "unsupported",
           message: `No handler registered for tool: ${name}`,
@@ -86,14 +72,10 @@ async function executeToolCall(toolCall: {
   return { message: buildToolMessage(toolCall.id, result), result };
 }
 
-// Format a single SSE event. The blank line after each event is
-// required by the SSE spec — it's what tells the browser "the event
-// is complete".
 function formatEvent(event: StreamEvent): string {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
 
-// Convert the stream of OpenAI chat chunks into SSE text events.
 async function streamOpenAIToSSE(
   completion: AsyncIterable<ChatCompletionChunk>,
   send: (event: StreamEvent) => void
@@ -104,6 +86,30 @@ async function streamOpenAIToSSE(
       send({ type: "text", content: delta });
     }
   }
+}
+
+const CEREBRAS_TOOL_INSTRUCTION = `When you need to render a graph, show a checkpoint quiz, execute Python, or highlight a coordinate, you MUST embed the tool call in your response using this EXACT format:
+
+{{tool:render_graph,args:{"formulas":["y=x^2"],"xRange":{"min":-10,"max":10},"yRange":{"min":-10,"max":10}}}}
+
+{{tool:trigger_checkpoint_quiz,args:{"title":"Quick Check","questions":[{"question":"What is the derivative of x^2?","options":["x","2x","2","1"],"correctIndex":1}]}}}
+
+{{tool:highlight_graph_coordinate,args:{"x":1,"y":1,"animation":"pulse"}}}
+
+Available tools: render_graph, trigger_checkpoint_quiz, highlight_graph_coordinate, execute_python.
+Only use {{tool:...}} when you actually need to show a graph, run a quiz, or highlight a point. For regular explanations, just respond normally.`;
+
+function parseCerebrasToolCalls(text: string): { text: string; calls: { name: string; args: Record<string, unknown> }[] } {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const cleaned = text.replace(/\{\{tool:([^,]+),args:(.*?)\}\}/g, (_match, name, argsStr) => {
+    try {
+      calls.push({ name: name.trim(), args: JSON.parse(argsStr.trim()) });
+    } catch {
+      // Malformed args — skip
+    }
+    return "";
+  });
+  return { text: cleaned.trim(), calls };
 }
 
 export async function POST(request: Request) {
@@ -137,81 +143,131 @@ export async function POST(request: Request) {
         const provider = getProvider();
         const extraBody = provider === "cerebras" ? { reasoning_effort: "medium" } : undefined;
 
-        const messagesWithTools: ChatCompletionMessageParam[] = [...incomingMessages];
-        let currentMessages = incomingMessages;
+        if (provider === "cerebras") {
+          // Cerebras: inject tool instructions and parse from text
+          const systemMessage: ChatCompletionMessageParam = {
+            role: "system",
+            content: CEREBRAS_TOOL_INSTRUCTION,
+          };
+          const messagesWithSystem = [systemMessage, ...incomingMessages];
+          let currentMessages: ChatCompletionMessageParam[] = messagesWithSystem;
+          const MAX_CYCLES = 3;
 
-        // Allow a few tool-call cycles before streaming text directly.
-        const MAX_TOOL_CYCLES = 3;
-        for (let cycle = 0; cycle < MAX_TOOL_CYCLES; cycle++) {
-          const completion = await openai.chat.completions.create({
+          for (let cycle = 0; cycle < MAX_CYCLES; cycle++) {
+            const completion = await openai.chat.completions.create({
+              model,
+              messages: currentMessages,
+              stream: false,
+              ...(extraBody && { extra_body: extraBody }),
+            });
+
+            const message = completion.choices[0]?.message;
+            const content = message?.content ?? "";
+
+            if (content) {
+              const { text: cleanText, calls } = parseCerebrasToolCalls(content);
+
+              if (calls.length === 0) {
+                // No tool calls — send text and done
+                if (cleanText) send({ type: "text", content: cleanText });
+                send({ type: "done" });
+                return;
+              }
+
+              // Send any text before/after the tool calls
+              if (cleanText) send({ type: "text", content: cleanText });
+
+              const toolMessages: ChatCompletionToolMessageParam[] = [];
+
+              for (const call of calls) {
+                const id = `call_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                send({ type: "tool_call", name: call.name, arguments: call.args });
+
+                const { message: toolMsg, result } = await executeToolCall({
+                  id,
+                  function: { name: call.name, arguments: JSON.stringify(call.args) },
+                });
+
+                send({ type: "tool_result", name: result.toolName, status: String(result.payload.status ?? "unknown") });
+                toolMessages.push(toolMsg);
+              }
+
+              // Append assistant text + tool results and continue
+              currentMessages = [
+                ...currentMessages,
+                { role: "assistant" as const, content },
+                ...toolMessages,
+              ];
+            } else {
+              // Empty response — send done
+              send({ type: "done" });
+              return;
+            }
+          }
+
+          // Max cycles reached
+          const finalCompletion = await openai.chat.completions.create({
+            model,
+            messages: currentMessages,
+            stream: true,
+            ...(extraBody && { extra_body: extraBody }),
+          });
+          await streamOpenAIToSSE(finalCompletion, send);
+          send({ type: "done" });
+        } else {
+          // Featherless: native tool calls
+          const messagesWithTools: ChatCompletionMessageParam[] = [...incomingMessages];
+          let currentMessages = incomingMessages;
+
+          for (let cycle = 0; cycle < 3; cycle++) {
+            const completion = await openai.chat.completions.create({
+              model,
+              messages: currentMessages,
+              tools: aiTools,
+              stream: false,
+            });
+
+            const message = completion.choices[0]?.message;
+            const toolCalls = message?.tool_calls ?? [];
+
+            if (toolCalls.length === 0) {
+              if (message?.content) send({ type: "text", content: message.content });
+              send({ type: "done" });
+              return;
+            }
+
+            if (message) messagesWithTools.push(message as ChatCompletionMessageParam);
+
+            const toolMessages: ChatCompletionToolMessageParam[] = [];
+
+            for (const toolCall of toolCalls) {
+              const parsedArgs = toolCall.function.arguments
+                ? JSON.parse(toolCall.function.arguments)
+                : {};
+
+              send({ type: "tool_call", name: toolCall.function.name, arguments: parsedArgs });
+
+              const { message: toolMsg, result } = await executeToolCall({
+                id: toolCall.id,
+                function: { name: toolCall.function.name, arguments: toolCall.function.arguments ?? "{}" },
+              });
+
+              send({ type: "tool_result", name: result.toolName, status: String(result.payload.status ?? "unknown") });
+              toolMessages.push(toolMsg);
+            }
+
+            currentMessages = [...messagesWithTools, ...toolMessages];
+          }
+
+          const finalCompletion = await openai.chat.completions.create({
             model,
             messages: currentMessages,
             tools: aiTools,
-            stream: false,
-            ...(extraBody && { extra_body: extraBody }),
+            stream: true,
           });
-
-          const message = completion.choices[0]?.message;
-          const toolCalls = message?.tool_calls ?? [];
-
-          // No tools — stream this reply and we're done.
-          if (toolCalls.length === 0) {
-            if (message?.content) {
-              send({ type: "text", content: message.content });
-            }
-            send({ type: "done" });
-            return;
-          }
-
-          // Append the assistant's tool-call message.
-          if (message) {
-            messagesWithTools.push(message as ChatCompletionMessageParam);
-          }
-
-          const toolMessages: ChatCompletionToolMessageParam[] = [];
-
-          for (const toolCall of toolCalls) {
-            const parsedArgs = toolCall.function.arguments
-              ? JSON.parse(toolCall.function.arguments)
-              : {};
-
-            send({
-              type: "tool_call",
-              name: toolCall.function.name,
-              arguments: parsedArgs,
-            });
-
-            const { message: toolMsg, result } = await executeToolCall({
-              id: toolCall.id,
-              function: {
-                name: toolCall.function.name,
-                arguments: toolCall.function.arguments ?? "{}",
-              },
-            });
-
-            send({
-              type: "tool_result",
-              name: result.toolName,
-              status: String(result.payload.status ?? "unknown"),
-            });
-
-            toolMessages.push(toolMsg);
-          }
-
-          // Feed tool results back for the next cycle.
-          currentMessages = [...messagesWithTools, ...toolMessages];
+          await streamOpenAIToSSE(finalCompletion, send);
+          send({ type: "done" });
         }
-
-        // Max cycles reached — fall back to streaming a text response.
-        const finalCompletion = await openai.chat.completions.create({
-          model,
-          messages: currentMessages,
-          tools: aiTools,
-          stream: true,
-          ...(extraBody && { extra_body: extraBody }),
-        });
-        await streamOpenAIToSSE(finalCompletion, send);
-        send({ type: "done" });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         send({ type: "error", message });
