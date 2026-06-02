@@ -272,26 +272,21 @@ const [isSending, setIsSending] = useState(false);
                 onChange={(e) => {
                   const val = e.target.value as "featherless" | "cerebras";
                   setProvider(val);
-                  if (val === "cerebras") setPassMode("dual");
                 }}
                 className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
               >
                 <option value="cerebras">Cerebras</option>
                 <option value="featherless">Featherless</option>
               </select>
-              {provider === "featherless" && (
-                <>
-                  <span className="text-xs text-slate-500">Pass:</span>
-                  <select
-                    value={passMode}
-                    onChange={(e) => setPassMode(e.target.value as "single" | "dual")}
-                    className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
-                  >
-                    <option value="single">Single</option>
-                    <option value="dual">Dual</option>
-                  </select>
-                </>
-              )}
+              <span className="text-xs text-slate-500">Pass:</span>
+              <select
+                value={passMode}
+                onChange={(e) => setPassMode(e.target.value as "single" | "dual")}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
+              >
+                <option value="single">Single (fast)</option>
+                <option value="dual">Dual (accurate)</option>
+              </select>
             </div>
           </div>
           <div className="flex items-center gap-4">

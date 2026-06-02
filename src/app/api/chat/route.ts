@@ -182,7 +182,7 @@ export async function POST(request: Request) {
         const msgs = incomingMessages as ChatCompletionMessageParam[];
         const envProvider = (process.env.AI_PROVIDER as "featherless" | "cerebras") ?? "featherless";
         const provider = (body?.provider as "featherless" | "cerebras") ?? envProvider;
-        const dualPass = provider === "cerebras" || (body?.dualPass === true);
+        const dualPass = body?.dualPass === true;
         const enableGraph = body?.enableGraph ?? true;
         const enableQuiz = body?.enableQuiz ?? true;
         const enablePython = body?.enablePython ?? true;
@@ -245,10 +245,12 @@ export async function POST(request: Request) {
 
               for (const call of calls) {
                 const id = `call_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                send({ type: "tool_call", name: call.name, arguments: call.args });
                 const { message: toolMsg, result } = await executeToolCall({
                   id,
                   function: { name: call.name, arguments: JSON.stringify(call.args) },
                 });
+                send({ type: "tool_result", name: result.toolName, status: String(result.payload.status ?? "unknown") });
                 toolMessages.push(toolMsg);
               }
 

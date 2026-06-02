@@ -25,14 +25,63 @@ type Part =
   | { type: "text"; content: string }
   | { type: "math"; latex: string; display: boolean };
 
-// Convert markdown to HTML (bold, italic, inline code, line breaks).
+// Convert markdown to HTML (tables, bold, italic, inline code, line breaks).
 function renderMarkdown(text: string): string {
-  return text
+  const lines = text.split("\n");
+  const processed: string[] = [];
+  let inTable = false;
+  let tableRows: string[] = [];
+
+  for (const line of lines) {
+    if (line.trim().startsWith("|") && line.trim().endsWith("|")) {
+      if (!inTable) {
+        inTable = true;
+        tableRows = [];
+      }
+      tableRows.push(line);
+    } else {
+      if (inTable && tableRows.length > 0) {
+        processed.push(renderTable(tableRows));
+        tableRows = [];
+      }
+      inTable = false;
+      processed.push(line);
+    }
+  }
+  if (inTable && tableRows.length > 0) {
+    processed.push(renderTable(tableRows));
+  }
+
+  return processed
+    .join("\n")
     .replace(/`([^`]+)`/g, "<code class=\"bg-slate-700 rounded px-1 py-0.5 text-xs font-mono\">$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>")
     .replace(/_([^_]+)_/g, "<em>$1</em>")
+    .replace(/^### (.+)$/gm, "<h3 class=\"text-base font-semibold mt-3 mb-1\">$1</h3>")
+    .replace(/^## (.+)$/gm, "<h2 class=\"text-lg font-semibold mt-3 mb-1\">$1</h2>")
+    .replace(/^# (.+)$/gm, "<h1 class=\"text-xl font-bold mt-3 mb-2\">$1</h1>")
     .replace(/\n/g, "<br>");
+}
+
+function renderTable(rows: string[]): string {
+  const headers = rows[0]
+    ?.split("|")
+    .filter((c) => c.trim())
+    .map((c) => `<th class="border border-slate-600 px-3 py-1 text-left bg-slate-800">${c.trim()}</th>`)
+    .join("");
+  const bodyRows = rows
+    .slice(2)
+    .map((row) => {
+      const cells = row
+        .split("|")
+        .filter((c) => c.trim())
+        .map((c) => `<td class="border border-slate-600 px-3 py-1">${c.trim()}</td>`)
+        .join("");
+      return `<tr>${cells}</tr>`;
+    })
+    .join("");
+  return `<table class="border-collapse my-2 text-sm"><thead>${headers}</thead><tbody>${bodyRows}</tbody></table>`;
 }
 
 function parseLatexParts(raw: string): Part[] {
