@@ -60,11 +60,12 @@ export default function WorkspacePage() {
   // What's currently typed into the input box.
   const [draft, setDraft] = useState("");
   // True while a request to /api/chat is in flight.
-  const [isSending, setIsSending] = useState(false);
-  // True from the moment the user sends until the first token arrives.
+const [isSending, setIsSending] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   // The single source of truth shared with the right-side canvas.
   const [canvasState, setCanvasState] = useState<CanvasState>(initialCanvasState);
+  // Current AI provider (switchable at runtime).
+  const [provider, setProvider] = useState<"featherless" | "cerebras">("cerebras");
 
   // Refs let us scroll the chat to the newest message and abort an
   // in-flight request without re-rendering the component.
@@ -114,7 +115,7 @@ export default function WorkspacePage() {
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: historyForWire }),
+          body: JSON.stringify({ messages: historyForWire, provider }),
           signal: controller.signal,
         });
 
@@ -253,11 +254,27 @@ export default function WorkspacePage() {
         aria-label="Chat with the math tutor"
         className="flex h-full w-[35%] min-w-[360px] flex-col border-r border-slate-800 bg-slate-900"
       >
-        <header className="border-b border-slate-800 px-5 py-4">
-          <h1 className="text-lg font-semibold text-slate-100">MathGraph Tutor</h1>
-          <p className="text-xs text-slate-400">
-            Ask a question — the canvas on the right will react as I teach.
-          </p>
+        <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <div>
+            <h1 className="text-lg font-semibold text-slate-100">MathGraph Tutor</h1>
+            <p className="text-xs text-slate-400">
+              Ask a question — the canvas on the right will react as I teach.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500">API:</span>
+            <select
+              value={provider}
+              onChange={(e) => {
+                const val = e.target.value as "featherless" | "cerebras";
+                setProvider(val);
+              }}
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
+            >
+              <option value="cerebras">Cerebras</option>
+              <option value="featherless">Featherless</option>
+            </select>
+          </div>
         </header>
 
         <div

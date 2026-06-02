@@ -3,7 +3,7 @@
 // of SSE events back to the browser.
 //
 // For Featherless: uses native OpenAI tool-calling.
-// For Cerebras: parses tool calls from text response using {{tool:...}} format.
+// For Cerebras: parses tool calls from text response using RENDER_GRAPH() format.
 
 import type {
   ChatCompletionChunk,
@@ -12,7 +12,7 @@ import type {
 } from "openai/resources/chat/completions";
 
 import { aiTools } from "@/lib/ai-tools";
-import { getModel, getOpenAIClient, getProvider } from "@/lib/openai-server";
+import { getModel, getOpenAIClient } from "@/lib/openai-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -88,28 +88,39 @@ async function streamOpenAIToSSE(
   }
 }
 
-const CEREBRAS_TOOL_INSTRUCTION = `When you need to render a graph, show a checkpoint quiz, execute Python, or highlight a coordinate, you MUST embed the tool call in your response using this EXACT format:
+const CEREBRAS_TOOL_INSTRUCTION = `You have access to these tools. When you need to show a graph, run a quiz, or highlight a point, embed the call in your response using this EXACT format on its own line:
 
-{{tool:render_graph,args:{"formulas":["y=x^2"],"xRange":{"min":-10,"max":10},"yRange":{"min":-10,"max":10}}}}
+RENDER_GRAPH({"formulas":["y=x^2","y=5x+7"]})
 
-{{tool:trigger_checkpoint_quiz,args:{"title":"Quick Check","questions":[{"question":"What is the derivative of x^2?","options":["x","2x","2","1"],"correctIndex":1}]}}}
+TRIGGER_QUIZ({"title":"Quick Check","questions":[{"question":"What is the derivative of x^2?","options":["x","2x","2","1"],"correctIndex":1}]})
 
-{{tool:highlight_graph_coordinate,args:{"x":1,"y":1,"animation":"pulse"}}}
+HIGHLIGHT_COORDINATE({"x":1,"y":1,"animation":"pulse"})
 
-Available tools: render_graph, trigger_checkpoint_quiz, highlight_graph_coordinate, execute_python.
-Only use {{tool:...}} when you actually need to show a graph, run a quiz, or highlight a point. For regular explanations, just respond normally.`;
+Available tools: RENDER_GRAPH, TRIGGER_QUIZ, HIGHLIGHT_COORDINATE.
+Use RENDER_GRAPH whenever you show equations or a plot — the canvas will render it visually.`;
 
 function parseCerebrasToolCalls(text: string): { text: string; calls: { name: string; args: Record<string, unknown> }[] } {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
-  const cleaned = text.replace(/\{\{tool:([^,]+),args:(.*?)\}\}/g, (_match, name, argsStr) => {
-    try {
-      calls.push({ name: name.trim(), args: JSON.parse(argsStr.trim()) });
-    } catch {
-      // Malformed args — skip
-    }
-    return "";
-  });
-  return { text: cleaned.replace(/\}\}/g, "").replace(/\{\{/g, "").trim(), calls };
+  const cleaned = text
+    .replace(/RENDER_GRAPH\s*\(\s*(\{[\s\S]*?\})\s*\)/g, (_match, argsStr) => {
+      try {
+        calls.push({ name: "render_graph", args: JSON.parse(argsStr) });
+      } catch { /* malformed */ }
+      return "";
+    })
+    .replace(/TRIGGER_QUIZ\s*\(\s*(\{[\s\S]*?\})\s*\)/g, (_match, argsStr) => {
+      try {
+        calls.push({ name: "trigger_checkpoint_quiz", args: JSON.parse(argsStr) });
+      } catch { /* malformed */ }
+      return "";
+    })
+    .replace(/HIGHLIGHT_COORDINATE\s*\(\s*(\{[\s\S]*?\})\s*\)/g, (_match, argsStr) => {
+      try {
+        calls.push({ name: "highlight_graph_coordinate", args: JSON.parse(argsStr) });
+      } catch { /* malformed */ }
+      return "";
+    });
+  return { text: cleaned.trim(), calls };
 }
 
 export async function POST(request: Request) {
@@ -127,7 +138,7 @@ export async function POST(request: Request) {
 
       try {
         const body = (await request.json().catch(() => null)) as
-          | { messages?: unknown }
+          | { messages?: unknown; provider?: string }
           | null;
         const incomingMessages = body?.messages as
           | ChatCompletionMessageParam[]
@@ -138,19 +149,18 @@ export async function POST(request: Request) {
           return;
         }
 
+        const msgs = incomingMessages as ChatCompletionMessageParam[];
+        const envProvider = (process.env.AI_PROVIDER as "featherless" | "cerebras") ?? "featherless";
+        const provider = (body?.provider as "featherless" | "cerebras") ?? envProvider;
         const openai = getOpenAIClient();
         const model = getModel();
-        const provider = getProvider();
-        const extraBody = provider === "cerebras" ? { reasoning_effort: "medium" } : undefined;
 
         if (provider === "cerebras") {
-          // Cerebras: inject tool instructions and parse from text
           const systemMessage: ChatCompletionMessageParam = {
             role: "system",
             content: CEREBRAS_TOOL_INSTRUCTION,
           };
-          const messagesWithSystem = [systemMessage, ...incomingMessages];
-          let currentMessages: ChatCompletionMessageParam[] = messagesWithSystem;
+          let currentMessages: ChatCompletionMessageParam[] = [systemMessage, ...msgs];
           const MAX_CYCLES = 3;
 
           for (let cycle = 0; cycle < MAX_CYCLES; cycle++) {
@@ -171,13 +181,11 @@ export async function POST(request: Request) {
               const { text: cleanText, calls } = parseCerebrasToolCalls(content);
 
               if (calls.length === 0) {
-                // No tool calls — send text and done
                 if (cleanText) send({ type: "text", content: cleanText });
                 send({ type: "done" });
                 return;
               }
 
-              // Send any text before/after the tool calls
               if (cleanText) send({ type: "text", content: cleanText });
 
               const toolMessages: ChatCompletionToolMessageParam[] = [];
@@ -195,20 +203,17 @@ export async function POST(request: Request) {
                 toolMessages.push(toolMsg);
               }
 
-              // Append assistant text + tool results and continue
               currentMessages = [
                 ...currentMessages,
                 { role: "assistant" as const, content },
                 ...toolMessages,
               ];
             } else {
-              // Empty response — send done
               send({ type: "done" });
               return;
             }
           }
 
-          // Max cycles reached
           const finalCompletion = await openai.chat.completions.create({
             model,
             messages: currentMessages,
@@ -221,9 +226,7 @@ export async function POST(request: Request) {
           await streamOpenAIToSSE(finalCompletion, send);
           send({ type: "done" });
         } else {
-          // Featherless: native tool calls
-          const messagesWithTools: ChatCompletionMessageParam[] = [...incomingMessages];
-          let currentMessages = incomingMessages;
+          let currentMessages: ChatCompletionMessageParam[] = msgs;
 
           for (let cycle = 0; cycle < 3; cycle++) {
             const completion = await openai.chat.completions.create({
@@ -242,6 +245,7 @@ export async function POST(request: Request) {
               return;
             }
 
+            const messagesWithTools: ChatCompletionMessageParam[] = [...currentMessages];
             if (message) messagesWithTools.push(message as ChatCompletionMessageParam);
 
             const toolMessages: ChatCompletionToolMessageParam[] = [];
