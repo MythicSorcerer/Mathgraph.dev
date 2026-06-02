@@ -13,6 +13,7 @@ import type {
 
 import { aiTools } from "@/lib/ai-tools";
 import { getModel, getOpenAIClient } from "@/lib/openai-server";
+import { executePython } from "@/lib/python-executor";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -54,14 +55,26 @@ async function executeToolCall(toolCall: {
     case "execute_python":
     case "trigger_checkpoint_quiz":
     case "highlight_graph_coordinate":
-      result = {
-        toolName: name as "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate",
-        payload: { status: "queued", instructions: parsedArgs },
-      };
+      if (name === "execute_python") {
+        const pythonResult = await executePython(parsedArgs.code ?? "");
+        result = {
+          toolName: name,
+          payload: {
+            status: pythonResult.success ? "success" : "error",
+            output: pythonResult.output,
+            error: pythonResult.error,
+          },
+        };
+      } else {
+        result = {
+          toolName: name as "render_graph" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate",
+          payload: { status: "queued", instructions: parsedArgs },
+        };
+      }
       break;
     default:
       result = {
-        toolName: name as "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate",
+        toolName: "render_graph",
         payload: {
           status: "unsupported",
           message: `No handler registered for tool: ${name}`,

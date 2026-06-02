@@ -15,3 +15,15 @@ By targeting the OpenAI-compatible endpoint provided by Featherless, our TypeScr
 * **Foundation Model:** `Qwen/Qwen3.6-27B` (Optimized for complex multi-step reasoning and precise JSON schema tool-calling)
 
 ---
+
+DO NOT forget open tags resulting in things like 
+</invoke>
+</minimax:tool_call>
+
+Showing up as plain text
+
+This also risks bluring the separation between thinking and statements by leaving 
+
+</think>
+
+tags everywhere

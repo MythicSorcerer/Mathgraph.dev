@@ -46,9 +46,11 @@ function parseLatexParts(raw: string): Part[] {
     if (before) parts.push({ type: "text", content: before });
 
     const isDisplay = !!match[1];
+    const isBracket = !!match[4];
     const isParen = !!match[3];
-    const latex = isDisplay ? match[1]! : isParen ? match[3]! : match[2]!;
-    parts.push({ type: "math", latex, display: isDisplay });
+    const latex = isDisplay ? match[1]! : isBracket ? match[4]! : isParen ? match[3]! : match[2]!;
+    const display = isDisplay || isBracket;
+    parts.push({ type: "math", latex, display });
     lastIndex = match.index + match[0].length;
   }
 
