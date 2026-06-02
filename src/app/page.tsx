@@ -260,42 +260,41 @@ const [isSending, setIsSending] = useState(false);
         aria-label="Chat with the math tutor"
         className="flex h-full w-[35%] min-w-[360px] flex-col border-r border-slate-800 bg-slate-900"
       >
-        <header className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-          <div>
-            <h1 className="text-lg font-semibold text-slate-100">MathGraph Tutor</h1>
-            <p className="text-xs text-slate-400">
-              Ask a question — the canvas on the right will react as I teach.
-            </p>
+        <header className="flex flex-col gap-2 border-b border-slate-800 px-5 py-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-base font-semibold text-slate-100">MathGraph Tutor</h1>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-500">API:</span>
+              <select
+                value={provider}
+                onChange={(e) => {
+                  const val = e.target.value as "featherless" | "cerebras";
+                  setProvider(val);
+                  if (val === "cerebras") setPassMode("dual");
+                }}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
+              >
+                <option value="cerebras">Cerebras</option>
+                <option value="featherless">Featherless</option>
+              </select>
+              {provider === "featherless" && (
+                <>
+                  <span className="text-xs text-slate-500">Pass:</span>
+                  <select
+                    value={passMode}
+                    onChange={(e) => setPassMode(e.target.value as "single" | "dual")}
+                    className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
+                  >
+                    <option value="single">Single</option>
+                    <option value="dual">Dual</option>
+                  </select>
+                </>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-500">API:</span>
-            <select
-              value={provider}
-              onChange={(e) => {
-                const val = e.target.value as "featherless" | "cerebras";
-                setProvider(val);
-                if (val === "cerebras") setPassMode("dual");
-              }}
-              className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
-            >
-              <option value="cerebras">Cerebras</option>
-              <option value="featherless">Featherless</option>
-            </select>
-            {provider === "featherless" && (
-              <>
-                <span className="text-xs text-slate-500">Pass:</span>
-                <select
-                  value={passMode}
-                  onChange={(e) => setPassMode(e.target.value as "single" | "dual")}
-                  className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
-                >
-                  <option value="single">Single</option>
-                  <option value="dual">Dual (solve + explain)</option>
-                </select>
-              </>
-            )}
-          </div>
-          <div className="flex items-center gap-4 border-b border-slate-800 px-5 py-2 bg-slate-900/50">
+          <div className="flex items-center gap-4">
             <label className="flex items-center gap-1 text-xs text-slate-400 cursor-pointer">
               <input
                 type="checkbox"

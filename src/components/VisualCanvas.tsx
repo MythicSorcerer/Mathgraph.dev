@@ -20,19 +20,21 @@ export default function VisualCanvas({ state, setState }: Props) {
   const hasEquations = state.equations.length > 0;
   const hasQuiz = state.quiz.isActive;
   const hasCompletedQuiz = state.quiz.score !== null;
+  const hasHighlight = state.highlightedCoordinate !== undefined;
+  const hasContent = hasEquations || hasHighlight;
 
   return (
     <div className="relative h-full w-full">
       <div className="flex h-full w-full flex-col gap-6 overflow-y-auto p-6">
-        {hasEquations ? (
+        {hasContent ? (
           <EquationsPanel
             equations={state.equations}
             xRange={state.xRange}
             yRange={state.yRange}
           />
-        ) : (
+        ) : !hasQuiz ? (
           <EmptyState />
-        )}
+        ) : null}
       </div>
 
       {hasQuiz && (
