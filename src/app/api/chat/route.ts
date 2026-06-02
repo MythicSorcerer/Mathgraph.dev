@@ -158,7 +158,10 @@ export async function POST(request: Request) {
               model,
               messages: currentMessages,
               stream: false,
-              ...(extraBody && { extra_body: extraBody }),
+              max_tokens: 32768,
+              temperature: 1,
+              top_p: 1,
+              reasoning_effort: "medium",
             });
 
             const message = completion.choices[0]?.message;
@@ -210,7 +213,10 @@ export async function POST(request: Request) {
             model,
             messages: currentMessages,
             stream: true,
-            ...(extraBody && { extra_body: extraBody }),
+            max_tokens: 32768,
+            temperature: 1,
+            top_p: 1,
+            reasoning_effort: "medium",
           });
           await streamOpenAIToSSE(finalCompletion, send);
           send({ type: "done" });
