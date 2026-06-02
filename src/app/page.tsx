@@ -66,6 +66,8 @@ const [isSending, setIsSending] = useState(false);
   const [canvasState, setCanvasState] = useState<CanvasState>(initialCanvasState);
   // Current AI provider (switchable at runtime).
   const [provider, setProvider] = useState<"featherless" | "cerebras">("cerebras");
+  // Dual-pass mode: "auto" (Cerebras default) or "single"
+  const [passMode, setPassMode] = useState<"single" | "dual">("single");
 
   // Refs let us scroll the chat to the newest message and abort an
   // in-flight request without re-rendering the component.
@@ -115,7 +117,7 @@ const [isSending, setIsSending] = useState(false);
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: historyForWire, provider }),
+          body: JSON.stringify({ messages: historyForWire, provider, dualPass: passMode === "dual" }),
           signal: controller.signal,
         });
 
@@ -209,7 +211,7 @@ const [isSending, setIsSending] = useState(false);
         inputRef.current?.focus();
       }
     },
-    [messages, isSending]
+    [messages, isSending, provider, passMode]
   );
 
   // Stop an in-flight request. Safe to call when nothing is in flight.
@@ -268,12 +270,26 @@ const [isSending, setIsSending] = useState(false);
               onChange={(e) => {
                 const val = e.target.value as "featherless" | "cerebras";
                 setProvider(val);
+                if (val === "cerebras") setPassMode("dual");
               }}
               className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
             >
               <option value="cerebras">Cerebras</option>
               <option value="featherless">Featherless</option>
             </select>
+            {provider === "featherless" && (
+              <>
+                <span className="text-xs text-slate-500">Pass:</span>
+                <select
+                  value={passMode}
+                  onChange={(e) => setPassMode(e.target.value as "single" | "dual")}
+                  className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300"
+                >
+                  <option value="single">Single</option>
+                  <option value="dual">Dual (solve + explain)</option>
+                </select>
+              </>
+            )}
           </div>
         </header>
 

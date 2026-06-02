@@ -112,6 +112,17 @@ HIGHLIGHT_COORDINATE({"x":1,"y":1,"animation":"pulse"})
 Available tools: RENDER_GRAPH, TRIGGER_QUIZ, HIGHLIGHT_COORDINATE.
 Use RENDER_GRAPH whenever you show equations or a plot — the canvas will render it visually.`;
 
+const CEREBRAS_SOLVE_INSTRUCTION = `You are a math solver. Your job in this first pass:
+
+1. Carefully work through the problem step-by-step
+2. If numerical computation is needed, embed your calculation using: EXECUTE_PYTHON({"code":"...python code..."})
+3. Give the correct final answer clearly
+
+Format EXECUTE_PYTHON like this (on its own line):
+EXECUTE_PYTHON({"code":"import math; print(math.sqrt(16))"})
+
+Start your response with your reasoning, then include any needed computations, then state the final answer.`;
+
 function parseCerebrasToolCalls(text: string): { text: string; calls: { name: string; args: Record<string, unknown> }[] } {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const cleaned = text
@@ -130,6 +141,12 @@ function parseCerebrasToolCalls(text: string): { text: string; calls: { name: st
     .replace(/HIGHLIGHT_COORDINATE\s*\(\s*(\{[\s\S]*?\})\s*\)/g, (_match, argsStr) => {
       try {
         calls.push({ name: "highlight_graph_coordinate", args: JSON.parse(argsStr) });
+      } catch { /* malformed */ }
+      return "";
+    })
+    .replace(/EXECUTE_PYTHON\s*\(\s*(\{[\s\S]*?\})\s*\)/g, (_match, argsStr) => {
+      try {
+        calls.push({ name: "execute_python", args: JSON.parse(argsStr) });
       } catch { /* malformed */ }
       return "";
     });
@@ -151,7 +168,7 @@ export async function POST(request: Request) {
 
       try {
         const body = (await request.json().catch(() => null)) as
-          | { messages?: unknown; provider?: string }
+          | { messages?: unknown; provider?: string; dualPass?: boolean }
           | null;
         const incomingMessages = body?.messages as
           | ChatCompletionMessageParam[]
@@ -165,131 +182,262 @@ export async function POST(request: Request) {
         const msgs = incomingMessages as ChatCompletionMessageParam[];
         const envProvider = (process.env.AI_PROVIDER as "featherless" | "cerebras") ?? "featherless";
         const provider = (body?.provider as "featherless" | "cerebras") ?? envProvider;
+        const dualPass = provider === "cerebras" || (body?.dualPass === true);
         const openai = getOpenAIClient();
         const model = getModel();
 
         if (provider === "cerebras") {
-          const systemMessage: ChatCompletionMessageParam = {
-            role: "system",
-            content: CEREBRAS_TOOL_INSTRUCTION,
-          };
-          let currentMessages: ChatCompletionMessageParam[] = [systemMessage, ...msgs];
-          const MAX_CYCLES = 3;
+          if (dualPass) {
+            const solveSystemMessage: ChatCompletionMessageParam = {
+              role: "system",
+              content: CEREBRAS_SOLVE_INSTRUCTION,
+            };
+            let solveMessages: ChatCompletionMessageParam[] = [solveSystemMessage, ...msgs];
 
-          for (let cycle = 0; cycle < MAX_CYCLES; cycle++) {
-            const completion = await openai.chat.completions.create({
+            const toolMessages: ChatCompletionToolMessageParam[] = [];
+
+            for (let cycle = 0; cycle < 2; cycle++) {
+              const completion = await openai.chat.completions.create({
+                model,
+                messages: solveMessages,
+                stream: false,
+                max_tokens: 32768,
+                temperature: 1,
+                top_p: 1,
+                reasoning_effort: "medium",
+              });
+
+              const message = completion.choices[0]?.message;
+              const content = message?.content ?? "";
+
+              if (!content) break;
+
+              const { text: cleanText, calls } = parseCerebrasToolCalls(content);
+
+              if (calls.length === 0) {
+                solveMessages = [...solveMessages, { role: "assistant" as const, content }];
+                break;
+              }
+
+              for (const call of calls) {
+                const id = `call_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                const { message: toolMsg, result } = await executeToolCall({
+                  id,
+                  function: { name: call.name, arguments: JSON.stringify(call.args) },
+                });
+                toolMessages.push(toolMsg);
+              }
+
+              solveMessages = [
+                ...solveMessages,
+                { role: "assistant" as const, content },
+                ...toolMessages,
+              ];
+            }
+
+            const solveResult = solveMessages[solveMessages.length - 1];
+            const solveContent = solveResult && "content" in solveResult ? String(solveResult.content) : "";
+
+            const explainSystemMessage: ChatCompletionMessageParam = {
+              role: "system",
+              content: `${CEREBRAS_TOOL_INSTRUCTION}\n\nThe problem was solved. Here is the computation:\n${solveContent}\n\nNow explain this solution to the student in a clear, educational way.`,
+            };
+            const explainMessages: ChatCompletionMessageParam[] = [
+              explainSystemMessage,
+              ...msgs,
+            ];
+
+            const explainCompletion = await openai.chat.completions.create({
               model,
-              messages: currentMessages,
-              stream: false,
+              messages: explainMessages,
+              stream: true,
               max_tokens: 32768,
               temperature: 1,
               top_p: 1,
               reasoning_effort: "medium",
             });
+            await streamOpenAIToSSE(explainCompletion, send);
+            send({ type: "done" });
+          } else {
+            const systemMessage: ChatCompletionMessageParam = {
+              role: "system",
+              content: CEREBRAS_TOOL_INSTRUCTION,
+            };
+            let currentMessages: ChatCompletionMessageParam[] = [systemMessage, ...msgs];
 
-            const message = completion.choices[0]?.message;
-            const content = message?.content ?? "";
+            for (let cycle = 0; cycle < 3; cycle++) {
+              const completion = await openai.chat.completions.create({
+                model,
+                messages: currentMessages,
+                stream: false,
+                max_tokens: 32768,
+                temperature: 1,
+                top_p: 1,
+                reasoning_effort: "medium",
+              });
 
-            if (content) {
-              const { text: cleanText, calls } = parseCerebrasToolCalls(content);
+              const message = completion.choices[0]?.message;
+              const content = message?.content ?? "";
 
-              if (calls.length === 0) {
+              if (content) {
+                const { text: cleanText, calls } = parseCerebrasToolCalls(content);
+
+                if (calls.length === 0) {
+                  if (cleanText) send({ type: "text", content: cleanText });
+                  send({ type: "done" });
+                  return;
+                }
+
                 if (cleanText) send({ type: "text", content: cleanText });
+
+                const toolMessages: ChatCompletionToolMessageParam[] = [];
+
+                for (const call of calls) {
+                  const id = `call_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+                  send({ type: "tool_call", name: call.name, arguments: call.args });
+
+                  const { message: toolMsg, result } = await executeToolCall({
+                    id,
+                    function: { name: call.name, arguments: JSON.stringify(call.args) },
+                  });
+
+                  send({ type: "tool_result", name: result.toolName, status: String(result.payload.status ?? "unknown") });
+                  toolMessages.push(toolMsg);
+                }
+
+                currentMessages = [
+                  ...currentMessages,
+                  { role: "assistant" as const, content },
+                  ...toolMessages,
+                ];
+              } else {
                 send({ type: "done" });
                 return;
               }
+            }
 
-              if (cleanText) send({ type: "text", content: cleanText });
+            const finalCompletion = await openai.chat.completions.create({
+              model,
+              messages: currentMessages,
+              stream: true,
+              max_tokens: 32768,
+              temperature: 1,
+              top_p: 1,
+              reasoning_effort: "medium",
+            });
+            await streamOpenAIToSSE(finalCompletion, send);
+            send({ type: "done" });
+          }
+        } else {
+          if (dualPass) {
+            let currentMessages: ChatCompletionMessageParam[] = msgs;
+
+            for (let cycle = 0; cycle < 3; cycle++) {
+              const completion = await openai.chat.completions.create({
+                model,
+                messages: currentMessages,
+                tools: aiTools,
+                stream: false,
+              });
+
+              const message = completion.choices[0]?.message;
+              const toolCalls = message?.tool_calls ?? [];
+
+              if (toolCalls.length === 0) {
+                break;
+              }
+
+              const messagesWithTools: ChatCompletionMessageParam[] = [...currentMessages];
+              if (message) messagesWithTools.push(message as ChatCompletionMessageParam);
 
               const toolMessages: ChatCompletionToolMessageParam[] = [];
 
-              for (const call of calls) {
-                const id = `call_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-                send({ type: "tool_call", name: call.name, arguments: call.args });
+              for (const toolCall of toolCalls) {
+                const parsedArgs = toolCall.function.arguments
+                  ? JSON.parse(toolCall.function.arguments)
+                  : {};
+
+                send({ type: "tool_call", name: toolCall.function.name, arguments: parsedArgs });
 
                 const { message: toolMsg, result } = await executeToolCall({
-                  id,
-                  function: { name: call.name, arguments: JSON.stringify(call.args) },
+                  id: toolCall.id,
+                  function: { name: toolCall.function.name, arguments: toolCall.function.arguments ?? "{}" },
                 });
 
                 send({ type: "tool_result", name: result.toolName, status: String(result.payload.status ?? "unknown") });
                 toolMessages.push(toolMsg);
               }
 
-              currentMessages = [
-                ...currentMessages,
-                { role: "assistant" as const, content },
-                ...toolMessages,
-              ];
-            } else {
-              send({ type: "done" });
-              return;
+              currentMessages = [...messagesWithTools, ...toolMessages];
             }
-          }
 
-          const finalCompletion = await openai.chat.completions.create({
-            model,
-            messages: currentMessages,
-            stream: true,
-            max_tokens: 32768,
-            temperature: 1,
-            top_p: 1,
-            reasoning_effort: "medium",
-          });
-          await streamOpenAIToSSE(finalCompletion, send);
-          send({ type: "done" });
-        } else {
-          let currentMessages: ChatCompletionMessageParam[] = msgs;
+            const solveResult = currentMessages[currentMessages.length - 1];
+            const solveContent = solveResult && "content" in solveResult ? String(solveResult.content) : "";
 
-          for (let cycle = 0; cycle < 3; cycle++) {
-            const completion = await openai.chat.completions.create({
+            const explainCompletion = await openai.chat.completions.create({
+              model,
+              messages: [
+                ...msgs,
+                { role: "assistant" as const, content: solveContent },
+                { role: "user" as const, content: "Now explain this solution to the student in a clear, educational way." },
+              ],
+              stream: true,
+            });
+            await streamOpenAIToSSE(explainCompletion, send);
+            send({ type: "done" });
+          } else {
+            let currentMessages: ChatCompletionMessageParam[] = msgs;
+
+            for (let cycle = 0; cycle < 3; cycle++) {
+              const completion = await openai.chat.completions.create({
+                model,
+                messages: currentMessages,
+                tools: aiTools,
+                stream: false,
+              });
+
+              const message = completion.choices[0]?.message;
+              const toolCalls = message?.tool_calls ?? [];
+
+              if (toolCalls.length === 0) {
+                if (message?.content) send({ type: "text", content: message.content });
+                send({ type: "done" });
+                return;
+              }
+
+              const messagesWithTools: ChatCompletionMessageParam[] = [...currentMessages];
+              if (message) messagesWithTools.push(message as ChatCompletionMessageParam);
+
+              const toolMessages: ChatCompletionToolMessageParam[] = [];
+
+              for (const toolCall of toolCalls) {
+                const parsedArgs = toolCall.function.arguments
+                  ? JSON.parse(toolCall.function.arguments)
+                  : {};
+
+                send({ type: "tool_call", name: toolCall.function.name, arguments: parsedArgs });
+
+                const { message: toolMsg, result } = await executeToolCall({
+                  id: toolCall.id,
+                  function: { name: toolCall.function.name, arguments: toolCall.function.arguments ?? "{}" },
+                });
+
+                send({ type: "tool_result", name: result.toolName, status: String(result.payload.status ?? "unknown") });
+                toolMessages.push(toolMsg);
+              }
+
+              currentMessages = [...messagesWithTools, ...toolMessages];
+            }
+
+            const finalCompletion = await openai.chat.completions.create({
               model,
               messages: currentMessages,
               tools: aiTools,
-              stream: false,
+              stream: true,
             });
-
-            const message = completion.choices[0]?.message;
-            const toolCalls = message?.tool_calls ?? [];
-
-            if (toolCalls.length === 0) {
-              if (message?.content) send({ type: "text", content: message.content });
-              send({ type: "done" });
-              return;
-            }
-
-            const messagesWithTools: ChatCompletionMessageParam[] = [...currentMessages];
-            if (message) messagesWithTools.push(message as ChatCompletionMessageParam);
-
-            const toolMessages: ChatCompletionToolMessageParam[] = [];
-
-            for (const toolCall of toolCalls) {
-              const parsedArgs = toolCall.function.arguments
-                ? JSON.parse(toolCall.function.arguments)
-                : {};
-
-              send({ type: "tool_call", name: toolCall.function.name, arguments: parsedArgs });
-
-              const { message: toolMsg, result } = await executeToolCall({
-                id: toolCall.id,
-                function: { name: toolCall.function.name, arguments: toolCall.function.arguments ?? "{}" },
-              });
-
-              send({ type: "tool_result", name: result.toolName, status: String(result.payload.status ?? "unknown") });
-              toolMessages.push(toolMsg);
-            }
-
-            currentMessages = [...messagesWithTools, ...toolMessages];
+            await streamOpenAIToSSE(finalCompletion, send);
+            send({ type: "done" });
           }
-
-          const finalCompletion = await openai.chat.completions.create({
-            model,
-            messages: currentMessages,
-            tools: aiTools,
-            stream: true,
-          });
-          await streamOpenAIToSSE(finalCompletion, send);
-          send({ type: "done" });
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
