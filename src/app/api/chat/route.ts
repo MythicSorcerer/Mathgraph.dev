@@ -109,23 +109,17 @@ async function streamOpenAIToSSE(
 export async function POST(request: Request) {
   const encoder = new TextEncoder();
 
-  // Build an SSE stream we can write events into as the AI responds.
   const stream = new ReadableStream({
     async start(controller) {
-      // Helper to push one SSE event to the client. The try/finally
-      // below ensures the controller is always closed cleanly.
       const send = (event: StreamEvent) => {
         try {
           controller.enqueue(encoder.encode(formatEvent(event)));
         } catch {
-          // Client probably disconnected mid-stream. Nothing to do —
-          // we'll close the controller in finally.
+          // Client probably disconnected mid-stream.
         }
       };
 
       try {
-        // The client sends { messages: [...] } in the exact shape the
-        // OpenAI Chat API uses, so we can hand it straight through.
         const body = (await request.json().catch(() => null)) as
           | { messages?: unknown }
           | null;
@@ -138,91 +132,80 @@ export async function POST(request: Request) {
           return;
         }
 
-        // Resolve the client + model at request time. If env is
-        // missing, this throws a clear error that we forward to the
-        // client as an SSE error event.
         const openai = getOpenAIClient();
         const model = getModel();
 
-        // First pass: ask the model for a non-streaming completion so
-        // we can inspect whether it wants to call any tools.
-        const initialCompletion = await openai.chat.completions.create({
-          model,
-          messages: incomingMessages,
-          tools: aiTools,
-        });
+        const messagesWithTools: ChatCompletionMessageParam[] = [...incomingMessages];
+        let currentMessages = incomingMessages;
 
-        const toolCalls = initialCompletion.choices[0]?.message?.tool_calls ?? [];
-
-        // No tool calls — stream the assistant's reply straight through.
-        if (toolCalls.length === 0) {
-          const streamingCompletion = await openai.chat.completions.create({
+        // Allow a few tool-call cycles before streaming text directly.
+        const MAX_TOOL_CYCLES = 3;
+        for (let cycle = 0; cycle < MAX_TOOL_CYCLES; cycle++) {
+          const completion = await openai.chat.completions.create({
             model,
-            messages: incomingMessages,
+            messages: currentMessages,
             tools: aiTools,
-            stream: true,
-          });
-          await streamOpenAIToSSE(streamingCompletion, send);
-          send({ type: "done" });
-          return;
-        }
-
-        // Tool calls present — tell the client about each one so it
-        // can update the visual canvas, then run the tools so the
-        // model can continue the conversation with their results.
-        const toolMessages: ChatCompletionToolMessageParam[] = [];
-
-        for (const toolCall of toolCalls) {
-          const parsedArgs = toolCall.function.arguments
-            ? JSON.parse(toolCall.function.arguments)
-            : {};
-
-          // Forward the tool call to the client — this is what drives
-          // the render_graph and trigger_checkpoint_quiz canvas updates.
-          send({
-            type: "tool_call",
-            name: toolCall.function.name,
-            arguments: parsedArgs,
+            stream: false,
           });
 
-          const { message, result } = await executeToolCall({
-            id: toolCall.id,
-            function: {
+          const message = completion.choices[0]?.message;
+          const toolCalls = message?.tool_calls ?? [];
+
+          // No tools — stream this reply and we're done.
+          if (toolCalls.length === 0) {
+            if (message?.content) {
+              send({ type: "text", content: message.content });
+            }
+            send({ type: "done" });
+            return;
+          }
+
+          // Append the assistant's tool-call message.
+          if (message) {
+            messagesWithTools.push(message as ChatCompletionMessageParam);
+          }
+
+          const toolMessages: ChatCompletionToolMessageParam[] = [];
+
+          for (const toolCall of toolCalls) {
+            const parsedArgs = toolCall.function.arguments
+              ? JSON.parse(toolCall.function.arguments)
+              : {};
+
+            send({
+              type: "tool_call",
               name: toolCall.function.name,
-              arguments: toolCall.function.arguments ?? "{}",
-            },
-          });
+              arguments: parsedArgs,
+            });
 
-          send({
-            type: "tool_result",
-            name: result.toolName,
-            status: String(result.payload.status ?? "unknown"),
-          });
+            const { message: toolMsg, result } = await executeToolCall({
+              id: toolCall.id,
+              function: {
+                name: toolCall.function.name,
+                arguments: toolCall.function.arguments ?? "{}",
+              },
+            });
 
-          toolMessages.push(message);
+            send({
+              type: "tool_result",
+              name: result.toolName,
+              status: String(result.payload.status ?? "unknown"),
+            });
+
+            toolMessages.push(toolMsg);
+          }
+
+          // Feed tool results back for the next cycle.
+          currentMessages = [...messagesWithTools, ...toolMessages];
         }
 
-        // Replay the conversation including the model's first message
-        // and each tool result, then stream the final text reply.
-        const firstMessage = initialCompletion.choices[0]?.message;
-        if (!firstMessage) {
-          send({ type: "error", message: "Model returned no first message" });
-          return;
-        }
-
-        const messagesWithTools: ChatCompletionMessageParam[] = [
-          ...incomingMessages,
-          firstMessage,
-          ...toolMessages,
-        ];
-
+        // Max cycles reached — fall back to streaming a text response.
         const finalCompletion = await openai.chat.completions.create({
           model,
-          messages: messagesWithTools,
+          messages: currentMessages,
           tools: aiTools,
           stream: true,
         });
-
         await streamOpenAIToSSE(finalCompletion, send);
         send({ type: "done" });
       } catch (err) {
@@ -238,8 +221,6 @@ export async function POST(request: Request) {
     },
   });
 
-  // Standard SSE response headers. Cache-Control: no-store ensures
-  // intermediaries don't replay a previous stream.
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
