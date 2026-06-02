@@ -168,7 +168,7 @@ export async function POST(request: Request) {
 
       try {
         const body = (await request.json().catch(() => null)) as
-          | { messages?: unknown; provider?: string; dualPass?: boolean }
+          | { messages?: unknown; provider?: string; dualPass?: boolean; enableGraph?: boolean; enableQuiz?: boolean; enablePython?: boolean }
           | null;
         const incomingMessages = body?.messages as
           | ChatCompletionMessageParam[]
@@ -183,8 +183,32 @@ export async function POST(request: Request) {
         const envProvider = (process.env.AI_PROVIDER as "featherless" | "cerebras") ?? "featherless";
         const provider = (body?.provider as "featherless" | "cerebras") ?? envProvider;
         const dualPass = provider === "cerebras" || (body?.dualPass === true);
+        const enableGraph = body?.enableGraph ?? true;
+        const enableQuiz = body?.enableQuiz ?? true;
+        const enablePython = body?.enablePython ?? true;
         const openai = getOpenAIClient();
         const model = getModel();
+
+        const availableTools = aiTools.filter((tool) => {
+          const name = tool.function.name;
+          if (name === "render_graph" && !enableGraph) return false;
+          if (name === "trigger_checkpoint_quiz" && !enableQuiz) return false;
+          if (name === "execute_python" && !enablePython) return false;
+          return true;
+        });
+
+        const cerebrasToolsEnabled = [
+          enableGraph ? "RENDER_GRAPH" : null,
+          enableQuiz ? "TRIGGER_QUIZ" : null,
+          enablePython ? "EXECUTE_PYTHON" : null,
+        ].filter(Boolean).join(", ");
+
+        const cerebrasToolInstruction = cerebrasToolsEnabled
+          ? CEREBRAS_TOOL_INSTRUCTION.replace(
+              "Available tools: RENDER_GRAPH, TRIGGER_QUIZ, HIGHLIGHT_COORDINATE.",
+              `Available tools: ${cerebrasToolsEnabled}${enableGraph ? ", HIGHLIGHT_COORDINATE" : ""}.`
+            )
+          : null;
 
         if (provider === "cerebras") {
           if (dualPass) {
@@ -240,7 +264,7 @@ export async function POST(request: Request) {
 
             const explainSystemMessage: ChatCompletionMessageParam = {
               role: "system",
-              content: `${CEREBRAS_TOOL_INSTRUCTION}\n\nThe problem was solved. Here is the computation:\n${solveContent}\n\nNow explain this solution to the student in a clear, educational way.`,
+              content: `${cerebrasToolInstruction ?? CEREBRAS_TOOL_INSTRUCTION}\n\nThe problem was solved. Here is the computation:\n${solveContent}\n\nNow explain this solution to the student in a clear, educational way.`,
             };
             const explainMessages: ChatCompletionMessageParam[] = [
               explainSystemMessage,
@@ -261,7 +285,7 @@ export async function POST(request: Request) {
           } else {
             const systemMessage: ChatCompletionMessageParam = {
               role: "system",
-              content: CEREBRAS_TOOL_INSTRUCTION,
+              content: cerebrasToolInstruction ?? CEREBRAS_TOOL_INSTRUCTION,
             };
             let currentMessages: ChatCompletionMessageParam[] = [systemMessage, ...msgs];
 
@@ -336,7 +360,7 @@ export async function POST(request: Request) {
               const completion = await openai.chat.completions.create({
                 model,
                 messages: currentMessages,
-                tools: aiTools,
+                tools: availableTools,
                 stream: false,
               });
 
@@ -392,7 +416,7 @@ export async function POST(request: Request) {
               const completion = await openai.chat.completions.create({
                 model,
                 messages: currentMessages,
-                tools: aiTools,
+                tools: availableTools,
                 stream: false,
               });
 
@@ -432,7 +456,7 @@ export async function POST(request: Request) {
             const finalCompletion = await openai.chat.completions.create({
               model,
               messages: currentMessages,
-              tools: aiTools,
+              tools: availableTools,
               stream: true,
             });
             await streamOpenAIToSSE(finalCompletion, send);

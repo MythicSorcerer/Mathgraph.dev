@@ -68,6 +68,10 @@ const [isSending, setIsSending] = useState(false);
   const [provider, setProvider] = useState<"featherless" | "cerebras">("cerebras");
   // Dual-pass mode: "auto" (Cerebras default) or "single"
   const [passMode, setPassMode] = useState<"single" | "dual">("single");
+  // Feature toggles
+  const [enableGraph, setEnableGraph] = useState(true);
+  const [enableQuiz, setEnableQuiz] = useState(true);
+  const [enablePython, setEnablePython] = useState(true);
 
   // Refs let us scroll the chat to the newest message and abort an
   // in-flight request without re-rendering the component.
@@ -117,7 +121,7 @@ const [isSending, setIsSending] = useState(false);
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: historyForWire, provider, dualPass: passMode === "dual" }),
+          body: JSON.stringify({ messages: historyForWire, provider, dualPass: passMode === "dual", enableGraph, enableQuiz, enablePython }),
           signal: controller.signal,
         });
 
@@ -290,6 +294,35 @@ const [isSending, setIsSending] = useState(false);
                 </select>
               </>
             )}
+          </div>
+          <div className="flex items-center gap-4 border-b border-slate-800 px-5 py-2 bg-slate-900/50">
+            <label className="flex items-center gap-1 text-xs text-slate-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableGraph}
+                onChange={(e) => setEnableGraph(e.target.checked)}
+                className="rounded border-slate-600 bg-slate-800 text-indigo-500"
+              />
+              Graph
+            </label>
+            <label className="flex items-center gap-1 text-xs text-slate-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableQuiz}
+                onChange={(e) => setEnableQuiz(e.target.checked)}
+                className="rounded border-slate-600 bg-slate-800 text-indigo-500"
+              />
+              Quiz
+            </label>
+            <label className="flex items-center gap-1 text-xs text-slate-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enablePython}
+                onChange={(e) => setEnablePython(e.target.checked)}
+                className="rounded border-slate-600 bg-slate-800 text-indigo-500"
+              />
+              Python
+            </label>
           </div>
         </header>
 
