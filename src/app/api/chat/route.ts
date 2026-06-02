@@ -16,7 +16,7 @@ import type {
 } from "openai/resources/chat/completions";
 
 import { aiTools } from "@/lib/ai-tools";
-import { getModel, getOpenAIClient } from "@/lib/openai-server";
+import { getModel, getOpenAIClient, getProvider } from "@/lib/openai-server";
 
 // Force the Node.js runtime. The OpenAI SDK uses Node-only APIs
 // (http.Agent, etc.) and won't run on the edge.
@@ -134,6 +134,8 @@ export async function POST(request: Request) {
 
         const openai = getOpenAIClient();
         const model = getModel();
+        const provider = getProvider();
+        const extraBody = provider === "cerebras" ? { reasoning_effort: "medium" } : undefined;
 
         const messagesWithTools: ChatCompletionMessageParam[] = [...incomingMessages];
         let currentMessages = incomingMessages;
@@ -146,6 +148,7 @@ export async function POST(request: Request) {
             messages: currentMessages,
             tools: aiTools,
             stream: false,
+            ...(extraBody && { extra_body: extraBody }),
           });
 
           const message = completion.choices[0]?.message;
@@ -205,6 +208,7 @@ export async function POST(request: Request) {
           messages: currentMessages,
           tools: aiTools,
           stream: true,
+          ...(extraBody && { extra_body: extraBody }),
         });
         await streamOpenAIToSSE(finalCompletion, send);
         send({ type: "done" });

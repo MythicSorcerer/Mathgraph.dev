@@ -22,6 +22,9 @@ const realModel = process.env.FEATHERLESS_MODEL;
 beforeEach(async () => {
   delete process.env.FEATHERLESS_API_KEY;
   delete process.env.FEATHERLESS_MODEL;
+  delete process.env.CEREBRAS_API_KEY;
+  delete process.env.CEREBRAS_MODEL;
+  delete process.env.AI_PROVIDER;
   await vi.resetModules();
   const mod = await import("../openai-server");
   requireEnv = mod.requireEnv;
@@ -40,6 +43,9 @@ afterEach(() => {
   } else {
     delete process.env.FEATHERLESS_MODEL;
   }
+  delete process.env.CEREBRAS_API_KEY;
+  delete process.env.CEREBRAS_MODEL;
+  delete process.env.AI_PROVIDER;
 });
 
 describe("requireEnv", () => {
@@ -59,6 +65,7 @@ describe("requireEnv", () => {
     expect(config).toEqual({
       apiKey: "test-key-123",
       model: "gpt-4o",
+      provider: "featherless",
     });
   });
 
@@ -66,6 +73,19 @@ describe("requireEnv", () => {
     process.env.FEATHERLESS_API_KEY = "test-key-456";
     const config = requireEnv();
     expect(config.model).toBe("gpt-4.1-mini");
+    expect(config.provider).toBe("featherless");
+  });
+
+  it("returns cerebras config when AI_PROVIDER=cerebras", () => {
+    process.env.AI_PROVIDER = "cerebras";
+    process.env.CEREBRAS_API_KEY = "cerebras-key";
+    process.env.CEREBRAS_MODEL = "gpt-oss-120b";
+    const config = requireEnv();
+    expect(config).toEqual({
+      apiKey: "cerebras-key",
+      model: "gpt-oss-120b",
+      provider: "cerebras",
+    });
   });
 });
 
