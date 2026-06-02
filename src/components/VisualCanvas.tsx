@@ -19,6 +19,7 @@ type Props = {
 export default function VisualCanvas({ state, setState }: Props) {
   const hasEquations = state.equations.length > 0;
   const hasQuiz = state.quiz.isActive;
+  const hasCompletedQuiz = state.quiz.score !== null;
 
   return (
     <div className="relative h-full w-full">
@@ -40,6 +41,18 @@ export default function VisualCanvas({ state, setState }: Props) {
           state={state}
           setState={setState}
         />
+      )}
+
+      {!hasQuiz && hasCompletedQuiz && (
+        <div className="absolute bottom-6 right-6">
+          <button
+            type="button"
+            onClick={() => setState((prev) => ({ ...prev, quiz: { ...prev.quiz, isActive: true } }))}
+            className="flex items-center gap-2 rounded-full bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-lg transition hover:bg-indigo-500"
+          >
+            Review Quiz
+          </button>
+        </div>
       )}
     </div>
   );
@@ -497,13 +510,15 @@ function QuizOverlay({ state, setState }: Props) {
                   </p>
                   <p className="mt-0.5 text-xs text-slate-400">
                     Your answer:{" "}
-                    {r.yourAnswer !== undefined
-                      ? r.options[r.yourAnswer]
-                      : "skipped"}
+                    {r.yourAnswer !== undefined ? (
+                      <LatexText text={r.options[r.yourAnswer] ?? ""} />
+                    ) : (
+                      "skipped"
+                    )}
                   </p>
                   {!r.correct && (
                     <p className="mt-0.5 text-xs text-emerald-400">
-                      Correct: {r.options[r.correctIndex]}
+                      Correct: <LatexText text={r.options[r.correctIndex] ?? ""} />
                     </p>
                   )}
                 </div>

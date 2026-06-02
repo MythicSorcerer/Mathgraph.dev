@@ -22,6 +22,7 @@ type ChatMessage = {
   content: string;
   isStreaming?: boolean;
   wasAborted?: boolean;
+  responseTimeMs?: number;
 };
 
 // Default canvas state. `quiz` always exists so the type stays
@@ -60,6 +61,8 @@ export default function WorkspacePage() {
   const [draft, setDraft] = useState("");
   // True while a request to /api/chat is in flight.
   const [isSending, setIsSending] = useState(false);
+  // True from the moment the user sends until the first token arrives.
+  const [isThinking, setIsThinking] = useState(false);
   // The single source of truth shared with the right-side canvas.
   const [canvasState, setCanvasState] = useState<CanvasState>(initialCanvasState);
 
@@ -99,6 +102,8 @@ export default function WorkspacePage() {
       setMessages((prev) => [...prev, userMessage, assistantMessage]);
       setDraft("");
       setIsSending(true);
+      setIsThinking(true);
+      const requestStart = Date.now();
 
       // Set up an AbortController so the user can stop the request
       // mid-stream.
@@ -121,6 +126,7 @@ export default function WorkspacePage() {
         for await (const event of readSseEvents(response.body)) {
           // `text` events append to the streaming assistant bubble.
           if (event.type === "text") {
+            setIsThinking(false);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMessage.id
@@ -139,6 +145,8 @@ export default function WorkspacePage() {
           // `error` events are surfaced as a visible error message in
           // the assistant bubble.
           else if (event.type === "error") {
+            setIsThinking(false);
+            const elapsed = Date.now() - requestStart;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMessage.id
@@ -148,6 +156,7 @@ export default function WorkspacePage() {
                         (m.content ? m.content + "\n\n" : "") +
                         `[error: ${event.message}]`,
                       isStreaming: false,
+                      responseTimeMs: elapsed,
                     }
                   : m
               )
@@ -155,9 +164,13 @@ export default function WorkspacePage() {
           }
           // `done` ends the stream — flip off the streaming indicator.
           else if (event.type === "done") {
+            setIsThinking(false);
+            const elapsed = Date.now() - requestStart;
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantMessage.id ? { ...m, isStreaming: false } : m
+                m.id === assistantMessage.id
+                  ? { ...m, isStreaming: false, responseTimeMs: elapsed }
+                  : m
               )
             );
           }
@@ -165,13 +178,15 @@ export default function WorkspacePage() {
           // on the client — the canvas update already happened.
         }
       } catch (err) {
+        setIsThinking(false);
+        const elapsed = Date.now() - requestStart;
         // AbortError means the user clicked Stop — show that nicely
         // instead of an "error" bubble.
         if (err instanceof DOMException && err.name === "AbortError") {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMessage.id
-                ? { ...m, isStreaming: false, wasAborted: true }
+                ? { ...m, isStreaming: false, wasAborted: true, responseTimeMs: elapsed }
                 : m
             )
           );
@@ -180,13 +195,14 @@ export default function WorkspacePage() {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMessage.id
-                ? { ...m, content: `[error: ${message}]`, isStreaming: false }
+                ? { ...m, content: `[error: ${message}]`, isStreaming: false, responseTimeMs: elapsed }
                 : m
             )
           );
         }
       } finally {
         setIsSending(false);
+        setIsThinking(false);
         abortRef.current = null;
         // Keep the input focused so the user can fire off the next message.
         inputRef.current?.focus();
@@ -256,7 +272,7 @@ export default function WorkspacePage() {
           )}
 
           {messages.map((message) => (
-            <ChatBubble key={message.id} message={message} />
+            <ChatBubble key={message.id} message={message} isThinking={isThinking && message.isStreaming && !message.content} />
           ))}
         </div>
 
@@ -324,7 +340,7 @@ function LoadingDots() {
   );
 }
 
-function ChatBubble({ message }: { message: ChatMessage }) {
+function ChatBubble({ message, isThinking }: { message: ChatMessage; isThinking?: boolean }) {
   const isUser = message.role === "user";
 
   return (
@@ -343,10 +359,19 @@ function ChatBubble({ message }: { message: ChatMessage }) {
           />
         )}
         {message.isStreaming && !message.content && (
-          <LoadingDots />
+          isThinking ? (
+            <span className="text-slate-400">Thinking<span className="animate-pulse">...</span></span>
+          ) : (
+            <LoadingDots />
+          )
         )}
         {message.wasAborted && (
           <span className="ml-2 text-xs text-slate-400">(stopped)</span>
+        )}
+        {!isUser && message.responseTimeMs !== undefined && !message.isStreaming && (
+          <span className="mt-1 block text-xs text-slate-500">
+            Responded in {message.responseTimeMs / 1000 < 1 ? `${message.responseTimeMs}ms` : `${(message.responseTimeMs / 1000).toFixed(1)}s`}
+          </span>
         )}
       </div>
     </div>
