@@ -109,7 +109,7 @@ function parseCerebrasToolCalls(text: string): { text: string; calls: { name: st
     }
     return "";
   });
-  return { text: cleaned.trim(), calls };
+  return { text: cleaned.replace(/\}\}/g, "").replace(/\{\{/g, "").trim(), calls };
 }
 
 export async function POST(request: Request) {
