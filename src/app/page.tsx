@@ -23,6 +23,8 @@ type ChatMessage = {
   isStreaming?: boolean;
   wasAborted?: boolean;
   responseTimeMs?: number;
+  // Tools called during this message. Used to show "View on canvas" buttons.
+  calledTools?: ("render_graph" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate" | "execute_python")[];
 };
 
 // Default canvas state. `quiz` always exists so the type stays
@@ -78,6 +80,17 @@ const [isSending, setIsSending] = useState(false);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+
+  // Highlight a freshly-updated tool on the canvas so the user's eye
+  // is drawn to it.
+  const [highlightTool, setHighlightTool] = useState<string | null>(null);
+  function focusCanvas(toolName: string) {
+    setHighlightTool(toolName);
+    canvasRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // Clear the highlight after a moment so the visual cue fades.
+    window.setTimeout(() => setHighlightTool(null), 1500);
+  }
 
   // Send the chat history to /api/chat and stream the response back,
   // appending text to the in-flight assistant message and dispatching
@@ -145,24 +158,41 @@ const [isSending, setIsSending] = useState(false);
           // `tool_call` events update the canvas state via the pure
           // reducer. We pass a function so we always see the latest
           // state, even if multiple tool calls fire in quick
-          // succession.
+          // succession. We also track which tools were called so we
+          // can show a "View on canvas" button after.
           else if (event.type === "tool_call") {
             setCanvasState((prev) => applyToolCall(prev, event.name, event.arguments));
-          }
-// `error` events are surfaced as a visible error message in
-            // the assistant bubble. If we already have content, append
-            // a small warning so we don't clobber a good partial answer.
-          else if (event.type === "error") {
-            setIsThinking(false);
-            const elapsed = Date.now() - requestStart;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMessage.id
                   ? {
                       ...m,
-                      content:
-                        (m.content ? m.content + "\n\n" : "") +
-                        `_(partial response — ${event.message})_`,
+                      calledTools: [
+                        ...(m.calledTools ?? []),
+                        event.name as ChatMessage["calledTools"] extends (infer T)[] ? T : never,
+                      ],
+                    }
+                  : m
+              )
+            );
+          }
+// `error` events are surfaced as a visible error message in
+            // the assistant bubble.
+          else if (event.type === "error") {
+            setIsThinking(false);
+            const elapsed = Date.now() - requestStart;
+            // If we already have content, just log to console and
+            // finalize the message silently — don't clobber a good
+            // partial answer.
+            if (assistantMessage.id) {
+              console.warn("Stream error after partial content:", event.message);
+            }
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMessage.id
+                  ? {
+                      ...m,
+                      content: m.content || `[error: ${event.message}]`,
                       isStreaming: false,
                       responseTimeMs: elapsed,
                     }
@@ -200,14 +230,13 @@ const [isSending, setIsSending] = useState(false);
           );
         } else {
           const message = err instanceof Error ? err.message : "Unknown error";
+          console.warn("Stream error after partial content:", message);
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMessage.id
                 ? {
                     ...m,
-                    content:
-                      (m.content ? m.content + "\n\n" : "") +
-                      `_(partial response — ${message})_`,
+                    content: m.content || `[error: ${message}]`,
                     isStreaming: false,
                     responseTimeMs: elapsed,
                   }
@@ -340,7 +369,7 @@ const [isSending, setIsSending] = useState(false);
           )}
 
           {messages.map((message) => (
-            <ChatBubble key={message.id} message={message} isThinking={isThinking && message.isStreaming && !message.content} />
+            <ChatBubble key={message.id} message={message} isThinking={isThinking && message.isStreaming && !message.content} onViewCanvas={focusCanvas} />
           ))}
         </div>
 
@@ -387,8 +416,11 @@ const [isSending, setIsSending] = useState(false);
 
       {/* ============ RIGHT COLUMN: visualization canvas ============ */}
       <section
+        ref={canvasRef}
         aria-label="Math visualization"
-        className="relative h-full flex-1 bg-slate-950"
+        className={`relative h-full flex-1 bg-slate-950 transition-all duration-500 ${
+          highlightTool ? "ring-2 ring-indigo-400" : ""
+        }`}
       >
         <VisualCanvas state={canvasState} setState={setCanvasState} />
       </section>
@@ -408,8 +440,19 @@ function LoadingDots() {
   );
 }
 
-function ChatBubble({ message, isThinking }: { message: ChatMessage; isThinking?: boolean }) {
+function ChatBubble({
+  message,
+  isThinking,
+  onViewCanvas,
+}: {
+  message: ChatMessage;
+  isThinking?: boolean;
+  onViewCanvas?: (toolName: string) => void;
+}) {
   const isUser = message.role === "user";
+  const viewTools = (message.calledTools ?? []).filter(
+    (t) => t === "render_graph" || t === "trigger_checkpoint_quiz" || t === "highlight_graph_coordinate"
+  );
 
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
@@ -435,6 +478,22 @@ function ChatBubble({ message, isThinking }: { message: ChatMessage; isThinking?
         )}
         {message.wasAborted && (
           <span className="ml-2 text-xs text-slate-400">(stopped)</span>
+        )}
+        {!isUser && !message.isStreaming && viewTools.length > 0 && onViewCanvas && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {viewTools.map((tool) => (
+              <button
+                key={tool}
+                type="button"
+                onClick={() => onViewCanvas(tool)}
+                className="rounded-md border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1 text-xs text-indigo-200 transition hover:border-indigo-400 hover:bg-indigo-500/20"
+              >
+                {tool === "render_graph" && "📊 Open graph"}
+                {tool === "trigger_checkpoint_quiz" && "❓ Open quiz"}
+                {tool === "highlight_graph_coordinate" && "📍 View point"}
+              </button>
+            ))}
+          </div>
         )}
         {!isUser && message.responseTimeMs !== undefined && !message.isStreaming && (
           <span className="mt-1 block text-xs text-slate-500">

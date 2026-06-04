@@ -86,7 +86,7 @@ function renderTable(rows: string[]): string {
 
 function parseLatexParts(raw: string): Part[] {
   const parts: Part[] = [];
-  const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\(([^\\)\n]+?)\\\)|\\\[([\s\S]+?)\\\]/g;
+  const regex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
