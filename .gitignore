@@ -30,6 +30,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# debug logs (raw SSE streams captured on errors)
+/logs/
+
 # editor / OS
 .DS_Store
 .vscode/

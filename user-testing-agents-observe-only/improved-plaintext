@@ -1,0 +1,136 @@
+grep '^data:' raw.txt \
+| sed 's/^data: //' \
+| grep -v '^\[DONE\]$' \
+| jq -r '.choices[0].delta.content // ""'
+
+To find the points where the parab
+ola  
+
+\[
+y = x^{2}
+\]
+
+and the line  
+
+\[
+y
+ = 5x + 7
+\]
+
+meet, set the two expressions for \(y\)
+ equal to each other:
+
+\[
+x^{2}=5x+7\
+qquad\Longrightarrow\qquad x^{2}-5x-7=0
+.
+\]
+
+Solve this quadratic equation with
+ the quadratic formula  
+
+\[
+x=\
+frac{-b\pm\sqrt{b^{2}-4ac
+}}{2a},
+\]
+
+where \(a=1,\;b=-5,\;c
+=-7\):
+
+\[
+\begin{aligned}
+x &= \frac
+{5\pm\sqrt{(-5)^{2}-4(1
+)(-7)}}{2}   \\
+  &= \frac{
+5\pm\sqrt{25+28}}{2}               \\
+
+  &= \frac{5\pm\sqrt{53}}{2}.
+
+\end{aligned}
+\]
+
+So the two \(
+x\)-coordinates are  
+
+\[
+x_{
+1}= \frac{5+\sqrt{53}}{2},\qquad   
+x
+_{2}= \frac{5-\sqrt{53}}{2}.
+
+\]
+
+Plug each \(x\) back into either original
+ equation (conven
+iently the line) to get the corresponding \(
+y\)-coordinates:
+
+\[
+y = 
+5x+7.
+\
+]
+
+Hence  
+
+\[
+\
+begin{aligned}
+y_{1} &= 
+5\!\left(\frac{5+\sqrt{53}}{2}\right)+7
+     
+ = \frac{5(5+\sqrt{53})}{2}+7
+      = \
+frac{25+5\sqrt{53}+14}{2}
+
+      = \frac{39+5\sqrt{53}}{2},
+\\[4pt]
+y_{2} &= 5\!\left(\frac{5-\sqrt{53
+}}{2}\right)+7
+      = \frac{5(5-\sqrt{53
+})}{2}+7
+      = \frac{25-5\sqrt{53}+14
+}{2}
+      =
+ \frac{39-5\sqrt{53}}{2}.
+\end{aligned}
+\]
+
+
+---
+
+### Intersection points (
+exact form)
+
+\[
+\boxed{\left(\frac{5+\sqrt{53}}{
+2},\; \frac{39+5\sqrt{53}}{2}\right)}
+\qquad
+\text{and}\qquad
+\boxed{\left(\frac{5-\
+sqrt{53}}{2},\; \frac{39-5\sqrt{53
+}}{2}\right)}.
+\]
+
+---
+
+### Approximate numerical values
+
+
+\[
+\begin{aligned}
+x
+_{1}&\approx 6.14005,\
+quad &y_{1}&
+\approx 37.70,\\
+x_{2
+}&\approx -1.14005,\quad &y_{2}&\approx 1
+.30.
+\end{aligned}
+\]
+
+These two points are where
+ the parabola \(y=x^{2}\) and the
+ line \(y=5x+7\) intersect.

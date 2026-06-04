@@ -34,8 +34,12 @@ function makeStreamFromChunks(chunks: string[]): ReadableStream<Uint8Array> {
 // that don't line up with event boundaries (which happens on the real
 // network), and silently drops malformed lines so a single bad event
 // doesn't kill the whole stream.
+//
+// `onRawChunk` (optional) is called with each chunk of raw bytes as
+// it arrives — useful for capturing the full stream for debugging.
 export async function* readSseEvents(
-  stream: ReadableStream<Uint8Array>
+  stream: ReadableStream<Uint8Array>,
+  onRawChunk?: (chunk: string) => void
 ): AsyncGenerator<StreamEvent> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -47,7 +51,9 @@ export async function* readSseEvents(
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      const text = decoder.decode(value, { stream: true });
+      if (onRawChunk) onRawChunk(text);
+      buffer += text;
 
       // SSE events are separated by a blank line. Split, keep the last
       // fragment in the buffer (it may be incomplete), and yield the

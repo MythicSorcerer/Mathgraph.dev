@@ -130,6 +130,37 @@ const [isSending, setIsSending] = useState(false);
       const controller = new AbortController();
       abortRef.current = controller;
 
+      // Capture the raw SSE bytes as they arrive. We hold this in a
+      // closure-level variable so the catch block below can dump it
+      // to disk when something goes wrong.
+      let rawStream = "";
+      let responseStatus: number | undefined;
+      const captureChunk = (chunk: string) => {
+        rawStream += chunk;
+      };
+
+      // Fire-and-forget helper: POST the captured raw stream to the
+      // debug endpoint so the file lands in ./logs/. We don't await
+      // it (we want to fail fast on user-facing errors), but we do
+      // .catch the network failure so a busted logger can't crash
+      // the page.
+      function sendDebugLog(errorMessage?: string) {
+        void fetch("/api/debug-log", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userPrompt: trimmed,
+            provider,
+            dualPass: passMode === "dual",
+            rawStream,
+            errorMessage,
+            statusCode: responseStatus,
+          }),
+        }).catch((logErr) => {
+          console.warn("Failed to write debug log:", logErr);
+        });
+      }
+
       try {
         const response = await fetch("/api/chat", {
           method: "POST",
@@ -138,12 +169,20 @@ const [isSending, setIsSending] = useState(false);
           signal: controller.signal,
         });
 
+        responseStatus = response.status;
+
         if (!response.ok || !response.body) {
+          // Capture whatever body came back so it's in the debug log.
+          try {
+            const bodyText = await response.text();
+            rawStream += bodyText;
+          } catch { /* ignore */ }
+          sendDebugLog(`Request failed with status ${response.status}`);
           throw new Error(`Request failed with status ${response.status}`);
         }
 
         // Walk the SSE event stream, mutating local state as we go.
-        for await (const event of readSseEvents(response.body)) {
+        for await (const event of readSseEvents(response.body, captureChunk)) {
           // `text` events append to the streaming assistant bubble.
           if (event.type === "text") {
             setIsThinking(false);
@@ -181,12 +220,11 @@ const [isSending, setIsSending] = useState(false);
           else if (event.type === "error") {
             setIsThinking(false);
             const elapsed = Date.now() - requestStart;
+            sendDebugLog(event.message);
             // If we already have content, just log to console and
             // finalize the message silently — don't clobber a good
             // partial answer.
-            if (assistantMessage.id) {
-              console.warn("Stream error after partial content:", event.message);
-            }
+            console.warn("Stream error after partial content:", event.message);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMessage.id
@@ -230,6 +268,7 @@ const [isSending, setIsSending] = useState(false);
           );
         } else {
           const message = err instanceof Error ? err.message : "Unknown error";
+          sendDebugLog(message);
           console.warn("Stream error after partial content:", message);
           setMessages((prev) =>
             prev.map((m) =>
