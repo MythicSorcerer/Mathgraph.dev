@@ -118,18 +118,18 @@ export default function LatexText({ text, className }: Props) {
           return renderMarkdown(part.content);
         }
         const rendered = renderToString(part.latex, part.display);
-        // Wrap display math in a centered block.
+        // Wrap display math in a centered, scrollable block.
         if (part.display) {
-          return `<div class="katex-display-block my-1">${rendered}</div>`;
+          return `<div class="katex-display-block my-1 overflow-x-auto overflow-y-hidden max-w-full" style="scrollbar-width: thin;">${rendered}</div>`;
         }
-        return `<span class="katex-inline">${rendered}</span>`;
+        return `<span class="katex-inline" style="word-break: break-word;">${rendered}</span>`;
       })
       .join("");
   }, [text]);
 
   return (
     <span
-      className={className}
+      className={`${className ?? ""} block max-w-full`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

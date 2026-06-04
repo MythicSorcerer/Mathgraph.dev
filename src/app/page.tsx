@@ -149,8 +149,9 @@ const [isSending, setIsSending] = useState(false);
           else if (event.type === "tool_call") {
             setCanvasState((prev) => applyToolCall(prev, event.name, event.arguments));
           }
-          // `error` events are surfaced as a visible error message in
-          // the assistant bubble.
+// `error` events are surfaced as a visible error message in
+            // the assistant bubble. If we already have content, append
+            // a small warning so we don't clobber a good partial answer.
           else if (event.type === "error") {
             setIsThinking(false);
             const elapsed = Date.now() - requestStart;
@@ -161,7 +162,7 @@ const [isSending, setIsSending] = useState(false);
                       ...m,
                       content:
                         (m.content ? m.content + "\n\n" : "") +
-                        `[error: ${event.message}]`,
+                        `_(partial response — ${event.message})_`,
                       isStreaming: false,
                       responseTimeMs: elapsed,
                     }
@@ -202,7 +203,14 @@ const [isSending, setIsSending] = useState(false);
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMessage.id
-                ? { ...m, content: `[error: ${message}]`, isStreaming: false, responseTimeMs: elapsed }
+                ? {
+                    ...m,
+                    content:
+                      (m.content ? m.content + "\n\n" : "") +
+                      `_(partial response — ${message})_`,
+                    isStreaming: false,
+                    responseTimeMs: elapsed,
+                  }
                 : m
             )
           );
@@ -406,7 +414,7 @@ function ChatBubble({ message, isThinking }: { message: ChatMessage; isThinking?
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[85%] whitespace-normal break-words rounded-lg px-3 py-2 text-sm leading-relaxed ${
+        className={`max-w-[85%] overflow-x-auto overflow-y-hidden whitespace-normal break-words rounded-lg px-3 py-2 text-sm leading-relaxed ${
           isUser ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-100"
         }`}
       >

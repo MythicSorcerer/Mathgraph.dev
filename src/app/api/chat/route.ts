@@ -92,12 +92,19 @@ function formatEvent(event: StreamEvent): string {
 async function streamOpenAIToSSE(
   completion: AsyncIterable<ChatCompletionChunk>,
   send: (event: StreamEvent) => void
-): Promise<void> {
-  for await (const chunk of completion) {
-    const delta = chunk.choices[0]?.delta?.content;
-    if (delta) {
-      send({ type: "text", content: delta });
+): Promise<{ error: string | null }> {
+  try {
+    for await (const chunk of completion) {
+      const delta = chunk.choices[0]?.delta?.content;
+      if (delta) {
+        send({ type: "text", content: delta });
+      }
     }
+    return { error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    send({ type: "error", message });
+    return { error: message };
   }
 }
 
