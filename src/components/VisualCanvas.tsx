@@ -9,32 +9,108 @@
 //      wants to run a knowledge check.
 
 import { useEffect, useRef, useState } from "react";
-import type { CanvasState, GraphEquation, GraphRange } from "@/types/canvas-state";
+import type { CanvasState, GraphEquation, GraphRange, SimulationState } from "@/types/canvas-state";
+import LatexText from "@/lib/latex";
+
+type QuizResult = {
+  topic: string;
+  score: number;
+  total: number;
+  timestamp?: number;
+  difficulty?: string;
+};
+
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+  imageData?: string;
+};
 
 type Props = {
   state: CanvasState;
   setState: React.Dispatch<React.SetStateAction<CanvasState>>;
+  quizHistory: QuizResult[];
+  formulaSheet: GraphEquation[];
+  onExplainMistakes: (prompt: string) => void;
+  messages: ChatMessage[];
 };
 
-export default function VisualCanvas({ state, setState }: Props) {
+export default function VisualCanvas({ state, setState, quizHistory, formulaSheet, onExplainMistakes, messages }: Props) {
   const hasEquations = state.equations.length > 0;
   const hasQuiz = state.quiz.isActive;
   const hasCompletedQuiz = state.quiz.score !== null;
   const hasHighlight = state.highlightedCoordinate !== undefined;
   const hasContent = hasEquations || hasHighlight;
+  const hasProgress = quizHistory.length > 0;
+  const hasSimulation = !!state.simulation;
+
+  function exportSession() {
+    const lines: string[] = ["# MathGraph Session Export\n"];
+
+    lines.push("## Chat Transcript\n");
+    for (const m of messages) {
+      const role = m.role === "user" ? "**You**" : "**MathGraph**";
+      lines.push(`${role}: ${m.content}\n`);
+    }
+
+    if (formulaSheet.length > 0) {
+      lines.push("\n## Formula Sheet\n");
+      for (const eq of formulaSheet) {
+        lines.push(`- $${eq.expression}$`);
+      }
+      lines.push("");
+    }
+
+    if (quizHistory.length > 0) {
+      lines.push("\n## Quiz History\n");
+      for (const q of quizHistory) {
+        const pct = q.total > 0 ? Math.round((q.score / q.total) * 100) : 0;
+        lines.push(`- **${q.topic}**: ${q.score}/${q.total} (${pct}%)`);
+      }
+    }
+
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "mathgraph-session.md";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="relative h-full w-full">
-      <div className="flex h-full w-full flex-col gap-6 overflow-y-auto p-6">
+      <div className="flex h-full w-full flex-col gap-5 overflow-y-auto p-6">
+        {/* Export button — shown once there's content */}
+        {(messages.length > 0) && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={exportSession}
+              className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs text-slate-400 transition hover:border-slate-600 hover:text-slate-200"
+            >
+              ↓ Export session
+            </button>
+          </div>
+        )}
+        {hasProgress && !hasQuiz && (
+          <SessionProgress quizHistory={quizHistory} />
+        )}
+        {hasSimulation && !hasQuiz && (
+          <SimulationPanel simulation={state.simulation!} />
+        )}
         {hasContent ? (
           <EquationsPanel
             equations={state.equations}
             xRange={state.xRange}
             yRange={state.yRange}
           />
-        ) : !hasQuiz ? (
-          <EmptyState />
+        ) : !hasQuiz && !hasSimulation ? (
+          <EmptyState hasProgress={hasProgress} />
         ) : null}
+        {formulaSheet.length > 0 && !hasQuiz && (
+          <FormulaSheet formulas={formulaSheet} />
+        )}
       </div>
 
       {hasQuiz && (
@@ -42,6 +118,7 @@ export default function VisualCanvas({ state, setState }: Props) {
           key={state.quiz.isActive ? `${state.quiz.title}::q${state.quiz.questions.length}` : "inactive"}
           state={state}
           setState={setState}
+          onExplainMistakes={onExplainMistakes}
         />
       )}
 
@@ -76,12 +153,9 @@ function EquationsPanel({
   return (
     <div className="flex w-full max-w-2xl flex-col gap-4">
       <header>
-        <h2 className="text-base font-semibold text-slate-100">
-          Active Equations
-        </h2>
+        <h2 className="text-base font-semibold text-slate-100">Active Equations</h2>
         <p className="text-xs text-slate-400">
-          {equations.length} formula{equations.length === 1 ? "" : "s"} ready to
-          plot
+          {equations.length} formula{equations.length === 1 ? "" : "s"} ready to plot
         </p>
       </header>
 
@@ -89,26 +163,25 @@ function EquationsPanel({
         {equations.map((equation, index) => (
           <li
             key={equation.id}
-            className="flex items-center gap-3 rounded-md border border-slate-800 bg-slate-900 px-4 py-3"
+            className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900 px-4 py-3"
           >
             <span
-              className="h-3 w-3 rounded-full"
+              className="h-3 w-3 flex-shrink-0 rounded-full"
               style={{ backgroundColor: equation.color ?? "#818cf8" }}
               aria-hidden="true"
             />
-            <code className="font-mono text-sm text-slate-100">
-              {equation.expression}
-            </code>
-            <span className="ml-auto text-xs text-slate-500">#{index + 1}</span>
+            <span className="flex-1 min-w-0 text-sm text-slate-100">
+              <LatexText text={`$${equation.expression}$`} />
+            </span>
+            <span className="flex-shrink-0 text-xs text-slate-600">#{index + 1}</span>
           </li>
         ))}
       </ul>
 
-      <div className="rounded-md border border-dashed border-slate-800 bg-slate-900/40 px-4 py-3 text-xs text-slate-400">
-        Viewport — x: [{formatRange(xRange)}], y: [{formatRange(yRange)}]
+      <div className="rounded-md border border-dashed border-slate-800 bg-slate-900/40 px-4 py-2.5 text-xs text-slate-500">
+        x: [{formatRange(xRange)}] · y: [{formatRange(yRange)}]
       </div>
 
-      {/* Desmos Graph — replaces the "plug in here" placeholder. */}
       <DesmosGraph
         equations={equations}
         xRange={xRange}
@@ -254,7 +327,7 @@ function DesmosGraph({
   }, [equations]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="relative h-80 min-h-[300px] w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
+    <div className="relative h-96 min-h-[360px] w-full overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
       {/* The Desmos iframe/canvas mounts into this div. */}
       <div ref={containerRef} className="absolute inset-0 h-full w-full" />
       {equations.length === 0 && (
@@ -267,21 +340,381 @@ function DesmosGraph({
 }
 
 // ============================================================================
+// SessionProgress
+// ============================================================================
+
+function SessionProgress({ quizHistory }: { quizHistory: QuizResult[] }) {
+  const totalCorrect = quizHistory.reduce((sum, q) => sum + q.score, 0);
+  const totalQuestions = quizHistory.reduce((sum, q) => sum + q.total, 0);
+  const pct = totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 0;
+  const grade = pct >= 90 ? "Excellent" : pct >= 75 ? "Good" : pct >= 60 ? "Developing" : "Keep practicing";
+  const gradeColor = pct >= 90 ? "text-emerald-400" : pct >= 75 ? "text-indigo-400" : pct >= 60 ? "text-amber-400" : "text-rose-400";
+
+  return (
+    <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-slate-100">📚 Session Progress</h3>
+        <div className="flex items-center gap-2">
+          <span className={`text-xs font-medium ${gradeColor}`}>{grade}</span>
+          <span className="text-xs text-slate-500">
+            {totalCorrect}/{totalQuestions} correct ({pct}%)
+          </span>
+        </div>
+      </div>
+
+      {/* Overall score bar */}
+      <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          className="h-full rounded-full transition-all duration-700"
+          style={{
+            width: `${pct}%`,
+            backgroundColor: pct >= 75 ? "#34d399" : pct >= 60 ? "#fbbf24" : "#f87171",
+          }}
+        />
+      </div>
+
+      {/* Per-quiz rows */}
+      <ul className="flex flex-col gap-2">
+        {quizHistory.map((q, i) => {
+          const qPct = q.total > 0 ? q.score / q.total : 0;
+          return (
+            <li key={i} className="flex items-center gap-3">
+              <span className="w-36 truncate text-xs text-slate-400">{q.topic}</span>
+              <div className="flex-1 h-1 rounded-full bg-slate-800">
+                <div
+                  className="h-1 rounded-full transition-all"
+                  style={{
+                    width: `${qPct * 100}%`,
+                    backgroundColor: qPct >= 0.75 ? "#34d399" : qPct >= 0.6 ? "#fbbf24" : "#f87171",
+                  }}
+                />
+              </div>
+              <span className="w-10 text-right text-xs text-slate-500">
+                {q.score}/{q.total}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+// ============================================================================
 // EmptyState
 // ============================================================================
 
-function EmptyState() {
+function EmptyState({ hasProgress }: { hasProgress: boolean }) {
   return (
-    <div className="flex h-full w-full items-center justify-center">
-      <div className="max-w-md rounded-lg border border-dashed border-slate-800 bg-slate-900/40 p-6 text-center">
-        <h2 className="text-base font-semibold text-slate-200">
-          Canvas is ready
-        </h2>
-        <p className="mt-2 text-sm text-slate-400">
-          Ask a question on the left. When the tutor needs to show a graph or
-          run a checkpoint quiz, it will appear here.
+    <div className={`flex w-full flex-col items-center justify-center gap-5 px-8 ${hasProgress ? "py-4" : "h-full"}`}>
+      <div className="max-w-xs text-center">
+        <div className="mb-3 text-4xl">📈</div>
+        <h2 className="text-base font-semibold text-slate-200">Canvas ready</h2>
+        <p className="mt-1.5 text-sm text-slate-500">
+          Visualizations appear here as you learn — graphs, coordinate highlights, and quiz results.
         </p>
       </div>
+      <div className="flex flex-wrap justify-center gap-2">
+        {[
+          { icon: "📊", label: "Live graphs" },
+          { icon: "❓", label: "Adaptive quizzes" },
+          { icon: "🐍", label: "Python compute" },
+          { icon: "📍", label: "Coordinate highlights" },
+        ].map((f) => (
+          <span
+            key={f.label}
+            className="flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/60 px-3 py-1 text-xs text-slate-500"
+          >
+            {f.icon} {f.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// SimulationPanel
+// ============================================================================
+
+function SimulationPanel({ simulation }: { simulation: SimulationState }) {
+  return (
+    <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <h3 className="mb-3 text-sm font-semibold text-slate-100">
+        🎬 {simulation.type === "projectile" ? "Projectile Motion" : "Pendulum"} Simulation
+      </h3>
+      {simulation.type === "projectile" ? (
+        <ProjectileCanvas
+          angle={simulation.params.angle ?? 45}
+          velocity={simulation.params.velocity ?? 20}
+          gravity={simulation.params.gravity ?? 9.8}
+        />
+      ) : (
+        <PendulumCanvas
+          length={simulation.params.length ?? 1.0}
+          damping={simulation.params.damping ?? 0.05}
+          gravity={simulation.params.gravity ?? 9.8}
+        />
+      )}
+    </div>
+  );
+}
+
+function ProjectileCanvas({
+  angle,
+  velocity,
+  gravity,
+}: {
+  angle: number;
+  velocity: number;
+  gravity: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const animRef = useRef<number>(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const pad = 36;
+
+    const rad = (angle * Math.PI) / 180;
+    const vx = velocity * Math.cos(rad);
+    const vy = velocity * Math.sin(rad);
+    const totalTime = (2 * vy) / gravity;
+    const maxX = vx * totalTime;
+    const maxY = (vy * vy) / (2 * gravity);
+
+    const scaleX = (W - 2 * pad) / (maxX * 1.05);
+    const scaleY = (H - 2 * pad) / (maxY * 1.5 + 1);
+
+    function toCanvas(wx: number, wy: number): [number, number] {
+      return [pad + wx * scaleX, H - pad - wy * scaleY];
+    }
+
+    let t = 0;
+    const dt = totalTime / 90;
+    const trail: { x: number; y: number }[] = [];
+
+    function draw() {
+      ctx!.clearRect(0, 0, W, H);
+
+      // Axes
+      ctx!.strokeStyle = "#334155";
+      ctx!.lineWidth = 1;
+      ctx!.beginPath();
+      ctx!.moveTo(pad, pad / 2);
+      ctx!.lineTo(pad, H - pad);
+      ctx!.lineTo(W - pad / 2, H - pad);
+      ctx!.stroke();
+
+      // Full arc (faded guide)
+      ctx!.strokeStyle = "rgba(99,102,241,0.25)";
+      ctx!.lineWidth = 1;
+      ctx!.setLineDash([4, 4]);
+      ctx!.beginPath();
+      for (let i = 0; i <= 80; i++) {
+        const ti = (i / 80) * totalTime;
+        const [cx, cy] = toCanvas(vx * ti, Math.max(0, vy * ti - 0.5 * gravity * ti * ti));
+        i === 0 ? ctx!.moveTo(cx, cy) : ctx!.lineTo(cx, cy);
+      }
+      ctx!.stroke();
+      ctx!.setLineDash([]);
+
+      // Trail
+      if (trail.length > 1) {
+        ctx!.strokeStyle = "#818cf8";
+        ctx!.lineWidth = 2;
+        ctx!.beginPath();
+        trail.forEach(({ x, y }, i) => {
+          const [cx, cy] = toCanvas(x, y);
+          i === 0 ? ctx!.moveTo(cx, cy) : ctx!.lineTo(cx, cy);
+        });
+        ctx!.stroke();
+      }
+
+      // Ball
+      if (t <= totalTime) {
+        const wx = vx * t;
+        const wy = Math.max(0, vy * t - 0.5 * gravity * t * t);
+        trail.push({ x: wx, y: wy });
+        if (trail.length > 50) trail.shift();
+        const [cx, cy] = toCanvas(wx, wy);
+        ctx!.fillStyle = "#f59e0b";
+        ctx!.beginPath();
+        ctx!.arc(cx, cy, 6, 0, Math.PI * 2);
+        ctx!.fill();
+      }
+
+      // Labels
+      ctx!.fillStyle = "#64748b";
+      ctx!.font = "10px monospace";
+      ctx!.fillText(`v₀ = ${velocity} m/s  θ = ${angle}°  g = ${gravity} m/s²`, pad, 14);
+      ctx!.fillText(`Range: ${maxX.toFixed(1)} m   Max height: ${maxY.toFixed(1)} m`, pad, H - 8);
+    }
+
+    function tick() {
+      if (t > totalTime + 0.5) {
+        t = 0;
+        trail.length = 0;
+      }
+      draw();
+      t += dt;
+      animRef.current = requestAnimationFrame(tick);
+    }
+
+    animRef.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(animRef.current);
+  }, [angle, velocity, gravity]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={560}
+      height={260}
+      className="w-full rounded-lg"
+      style={{ background: "#0f172a" }}
+    />
+  );
+}
+
+function PendulumCanvas({
+  length,
+  damping,
+  gravity,
+}: {
+  length: number;
+  damping: number;
+  gravity: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const animRef = useRef<number>(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const pivotX = W / 2;
+    const pivotY = 55;
+    const armPx = Math.min(H - pivotY - 50, 160);
+
+    let theta = Math.PI / 4;
+    let omega = 0;
+    const dt = 1 / 60;
+    const trail: { x: number; y: number }[] = [];
+
+    function draw() {
+      ctx!.clearRect(0, 0, W, H);
+
+      // Ceiling
+      ctx!.strokeStyle = "#334155";
+      ctx!.lineWidth = 2;
+      ctx!.beginPath();
+      ctx!.moveTo(pivotX - 30, pivotY);
+      ctx!.lineTo(pivotX + 30, pivotY);
+      ctx!.stroke();
+
+      const bobX = pivotX + armPx * Math.sin(theta);
+      const bobY = pivotY + armPx * Math.cos(theta);
+
+      trail.push({ x: bobX, y: bobY });
+      if (trail.length > 90) trail.shift();
+
+      // Trail
+      if (trail.length > 1) {
+        ctx!.strokeStyle = "rgba(99,102,241,0.5)";
+        ctx!.lineWidth = 1.5;
+        ctx!.beginPath();
+        trail.forEach(({ x, y }, i) => {
+          i === 0 ? ctx!.moveTo(x, y) : ctx!.lineTo(x, y);
+        });
+        ctx!.stroke();
+      }
+
+      // Arm
+      ctx!.strokeStyle = "#94a3b8";
+      ctx!.lineWidth = 2;
+      ctx!.beginPath();
+      ctx!.moveTo(pivotX, pivotY);
+      ctx!.lineTo(bobX, bobY);
+      ctx!.stroke();
+
+      // Pivot
+      ctx!.fillStyle = "#475569";
+      ctx!.beginPath();
+      ctx!.arc(pivotX, pivotY, 5, 0, Math.PI * 2);
+      ctx!.fill();
+
+      // Bob
+      ctx!.fillStyle = "#f59e0b";
+      ctx!.beginPath();
+      ctx!.arc(bobX, bobY, 10, 0, Math.PI * 2);
+      ctx!.fill();
+
+      // Labels
+      ctx!.fillStyle = "#64748b";
+      ctx!.font = "10px monospace";
+      const period = 2 * Math.PI * Math.sqrt(length / gravity);
+      ctx!.fillText(`L = ${length} m   g = ${gravity} m/s²   T ≈ ${period.toFixed(2)} s`, 12, 14);
+      ctx!.fillText(`θ = ${((theta * 180) / Math.PI).toFixed(1)}°`, 12, H - 8);
+    }
+
+    function tick() {
+      const alpha = -(gravity / length) * Math.sin(theta) - damping * omega;
+      omega += alpha * dt;
+      theta += omega * dt;
+      draw();
+      animRef.current = requestAnimationFrame(tick);
+    }
+
+    animRef.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(animRef.current);
+  }, [length, damping, gravity]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={560}
+      height={280}
+      className="w-full rounded-lg"
+      style={{ background: "#0f172a" }}
+    />
+  );
+}
+
+// ============================================================================
+// FormulaSheet
+// ============================================================================
+
+function FormulaSheet({ formulas }: { formulas: GraphEquation[] }) {
+  return (
+    <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <h3 className="mb-3 text-sm font-semibold text-slate-100">📋 Formula Sheet</h3>
+      <ul className="grid grid-cols-2 gap-2">
+        {formulas.map((eq) => (
+          <li
+            key={eq.id}
+            className="flex min-w-0 items-center gap-2 rounded-md border border-slate-800 bg-slate-900 px-3 py-2"
+          >
+            <span
+              className="h-2 w-2 flex-shrink-0 rounded-full"
+              style={{ backgroundColor: eq.color ?? "#818cf8" }}
+            />
+            <span className="min-w-0 text-sm text-slate-100">
+              <LatexText text={`$${eq.expression}$`} />
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -300,9 +733,7 @@ function EmptyState() {
 //      score and per-question correct/incorrect breakdown.
 //   4. Pressing "Close" dismisses and flips isActive to false.
 
-import LatexText from "@/lib/latex";
-
-function QuizOverlay({ state, setState }: Props) {
+function QuizOverlay({ state, setState, onExplainMistakes }: { state: CanvasState; setState: React.Dispatch<React.SetStateAction<CanvasState>>; onExplainMistakes: (prompt: string) => void }) {
   const { quiz } = state;
 
   const isMulti = quiz.questions.length > 0;
@@ -528,11 +959,32 @@ function QuizOverlay({ state, setState }: Props) {
             ))}
           </ul>
 
-          <div className="flex justify-end">
+          <div className="flex justify-between gap-3">
+            {results.some((r) => !r.correct) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const wrong = results.filter((r) => !r.correct);
+                  const lines = wrong
+                    .map(
+                      (r, i) =>
+                        `${i + 1}. "${r.question}" — I answered "${r.options[r.yourAnswer ?? -1] ?? "skipped"}", correct was "${r.options[r.correctIndex] ?? "?"}"`
+                    )
+                    .join("\n");
+                  onExplainMistakes(
+                    `I just finished a quiz and got these questions wrong:\n${lines}\n\nPlease explain why each of my answers was wrong and walk me through the correct reasoning.`
+                  );
+                  dismissQuiz();
+                }}
+                className="rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm font-medium text-amber-300 transition hover:border-amber-400 hover:bg-amber-500/20"
+              >
+                Explain my mistakes
+              </button>
+            )}
             <button
               type="button"
               onClick={dismissQuiz}
-              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500"
+              className="ml-auto rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500"
             >
               Close
             </button>

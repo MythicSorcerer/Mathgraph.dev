@@ -201,4 +201,36 @@ export const aiTools: ChatCompletionTool[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'run_simulation',
+      description:
+        'Launch an animated real-time physics simulation on the canvas. Use for projectile motion, pendulum swing, or any dynamic physics concept. Prefer this over render_graph for physics topics — the student sees the animation play out live.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['projectile', 'pendulum'],
+            description: 'Which simulation to run.',
+          },
+          params: {
+            type: 'object',
+            additionalProperties: true,
+            description: 'Numeric parameters for the simulation.',
+            properties: {
+              angle: { type: 'number', description: 'Launch angle in degrees (projectile only).' },
+              velocity: { type: 'number', description: 'Initial speed in m/s (projectile only).' },
+              gravity: { type: 'number', description: 'Gravitational acceleration m/s² (default 9.8).' },
+              length: { type: 'number', description: 'Arm length in meters (pendulum only, default 1.0).' },
+              damping: { type: 'number', description: 'Damping coefficient 0–1 (pendulum only, default 0.05).' },
+            },
+          },
+        },
+        required: ['type'],
+      },
+    },
+  },
 ];

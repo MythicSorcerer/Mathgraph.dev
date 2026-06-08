@@ -44,6 +44,21 @@ export interface QuizState {
   score: number | null;
 }
 
+export interface SimulationParams {
+  angle?: number;
+  velocity?: number;
+  gravity?: number;
+  length?: number;
+  damping?: number;
+}
+
+export type SimulationType = 'projectile' | 'pendulum';
+
+export interface SimulationState {
+  type: SimulationType;
+  params: SimulationParams;
+}
+
 export interface CanvasState {
   equations: GraphEquation[];
   gridCoordinates: GraphCoordinate[];
@@ -51,4 +66,5 @@ export interface CanvasState {
   yRange: GraphRange;
   highlightedCoordinate?: HighlightedCoordinate;
   quiz: QuizState;
+  simulation?: SimulationState;
 }

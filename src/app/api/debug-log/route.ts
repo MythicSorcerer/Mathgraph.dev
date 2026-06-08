@@ -8,6 +8,10 @@ export const runtime = "nodejs";
 // error occurs. Writes the bytes to disk under ./logs/ so we can
 // inspect what the AI actually sent (or didn't send) on failure.
 export async function POST(request: Request) {
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json({ ok: false, error: "Not available" }, { status: 404 });
+  }
+
   try {
     const body = (await request.json().catch(() => null)) as {
       userPrompt?: string;

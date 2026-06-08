@@ -1,9 +1,5 @@
 "use client";
 
-// Renders a string that may contain inline LaTeX math (e.g. "$x^2$" or
-// "At $x=1$, $y=1$") into HTML with KaTeX rendering for the math portions.
-// Plain text sections are left as-is.
-
 import { useMemo } from "react";
 import katex from "katex";
 
@@ -20,14 +16,21 @@ function renderToString(latex: string, displayMode: boolean): string {
   });
 }
 
-// Split "At $x=1$, $y=1$" into parts: ["At ", {latex:"x=1"}, ", ", {latex:"y=1"}]
 type Part =
   | { type: "text"; content: string }
   | { type: "math"; latex: string; display: boolean };
 
-// Convert markdown to HTML (tables, bold, italic, inline code, line breaks).
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderMarkdown(text: string): string {
-  const lines = text.split("\n");
+  const lines = escapeHtml(text).split("\n");
   const processed: string[] = [];
   let inTable = false;
   let tableRows: string[] = [];
@@ -54,13 +57,17 @@ function renderMarkdown(text: string): string {
 
   return processed
     .join("\n")
+    // Horizontal rule — must come before the \n → <br> pass
+    .replace(/^---+$/gm, "<hr class=\"my-3 border-slate-700\">")
     .replace(/`([^`]+)`/g, "<code class=\"bg-slate-700 rounded px-1 py-0.5 text-xs font-mono\">$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>")
     .replace(/_([^_]+)_/g, "<em>$1</em>")
-    .replace(/^### (.+)$/gm, "<h3 class=\"text-base font-semibold mt-3 mb-1\">$1</h3>")
-    .replace(/^## (.+)$/gm, "<h2 class=\"text-lg font-semibold mt-3 mb-1\">$1</h2>")
-    .replace(/^# (.+)$/gm, "<h1 class=\"text-xl font-bold mt-3 mb-2\">$1</h1>")
+    .replace(/^### (.+)$/gm, "<h3 class=\"text-sm font-semibold mt-4 mb-1 text-slate-200\">$1</h3>")
+    .replace(/^## (.+)$/gm, "<h2 class=\"text-base font-semibold mt-4 mb-1 text-slate-100\">$1</h2>")
+    .replace(/^# (.+)$/gm, "<h1 class=\"text-lg font-bold mt-4 mb-2 text-slate-100\">$1</h1>")
+    // Collapse 2+ consecutive newlines to a single paragraph break
+    .replace(/\n{2,}/g, "<br>")
     .replace(/\n/g, "<br>");
 }
 
@@ -81,7 +88,7 @@ function renderTable(rows: string[]): string {
       return `<tr>${cells}</tr>`;
     })
     .join("");
-  return `<table class="border-collapse my-2 text-sm"><thead>${headers}</thead><tbody>${bodyRows}</tbody></table>`;
+  return `<table class="border-collapse my-3 text-sm w-full"><thead><tr>${headers}</tr></thead><tbody>${bodyRows}</tbody></table>`;
 }
 
 function parseLatexParts(raw: string): Part[] {
@@ -113,14 +120,20 @@ export default function LatexText({ text, className }: Props) {
   const html = useMemo(() => {
     const parts = parseLatexParts(text);
     return parts
-      .map((part) => {
+      .map((part, idx) => {
         if (part.type === "text") {
-          return renderMarkdown(part.content);
+          // Trim newlines that border a display math block — they add redundant
+          // vertical space since the block itself provides visual separation.
+          let content = part.content;
+          const prevIsMath = idx > 0 && parts[idx - 1]?.type === "math" && (parts[idx - 1] as { display?: boolean }).display;
+          const nextIsMath = idx < parts.length - 1 && parts[idx + 1]?.type === "math" && (parts[idx + 1] as { display?: boolean }).display;
+          if (prevIsMath) content = content.replace(/^\n+/, "");
+          if (nextIsMath) content = content.replace(/\n+$/, "");
+          return renderMarkdown(content);
         }
         const rendered = renderToString(part.latex, part.display);
-        // Wrap display math in a centered, scrollable block.
         if (part.display) {
-          return `<div class="katex-display-block my-1 overflow-x-auto overflow-y-hidden max-w-full" style="scrollbar-width: thin;">${rendered}</div>`;
+          return `<div class="katex-display-block my-2 overflow-x-auto overflow-y-hidden max-w-full text-center" style="scrollbar-width: thin;">${rendered}</div>`;
         }
         return `<span class="katex-inline" style="word-break: break-word;">${rendered}</span>`;
       })

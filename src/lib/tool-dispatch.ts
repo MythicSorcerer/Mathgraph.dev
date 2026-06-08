@@ -10,6 +10,7 @@ import type {
   GraphEquation,
   GraphRange,
   HighlightedCoordinate,
+  SimulationType,
 } from "@/types/canvas-state";
 
 // Names of tools the client knows how to react to. Server-side tools
@@ -17,7 +18,8 @@ import type {
 export type ClientToolName =
   | "render_graph"
   | "trigger_checkpoint_quiz"
-  | "highlight_graph_coordinate";
+  | "highlight_graph_coordinate"
+  | "run_simulation";
 
 // Narrow an `unknown` value to a string array, returning a fallback if
 // the shape doesn't match. This keeps the reducer safe when the model
@@ -150,6 +152,30 @@ export function applyToolCall(
       return {
         ...prev,
         highlightedCoordinate: { x, y, animation: asAnimation(args.animation) },
+      };
+    }
+
+    case "run_simulation": {
+      const type: SimulationType =
+        args.type === "projectile" || args.type === "pendulum"
+          ? (args.type as SimulationType)
+          : "projectile";
+      const raw =
+        args.params && typeof args.params === "object"
+          ? (args.params as Record<string, unknown>)
+          : {};
+      return {
+        ...prev,
+        simulation: {
+          type,
+          params: {
+            angle: typeof raw.angle === "number" ? raw.angle : undefined,
+            velocity: typeof raw.velocity === "number" ? raw.velocity : undefined,
+            gravity: typeof raw.gravity === "number" ? raw.gravity : 9.8,
+            length: typeof raw.length === "number" ? raw.length : undefined,
+            damping: typeof raw.damping === "number" ? raw.damping : undefined,
+          },
+        },
       };
     }
 

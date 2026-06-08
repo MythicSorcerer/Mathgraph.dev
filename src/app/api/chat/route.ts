@@ -20,13 +20,14 @@ export const maxDuration = 120;
 
 type StreamEvent =
   | { type: "text"; content: string }
+  | { type: "thinking"; content: string }
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; name: "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate"; status: string }
+  | { type: "tool_result"; name: "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate" | "run_simulation"; status: string }
   | { type: "done" }
   | { type: "error"; message: string };
 
 type ToolResult = {
-  toolName: "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate";
+  toolName: "render_graph" | "execute_python" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate" | "run_simulation";
   payload: Record<string, unknown>;
 };
 
@@ -55,6 +56,7 @@ async function executeToolCall(toolCall: {
     case "execute_python":
     case "trigger_checkpoint_quiz":
     case "highlight_graph_coordinate":
+    case "run_simulation":
       if (name === "execute_python") {
         const pythonResult = await executePython(parsedArgs.code ?? "");
         result = {
@@ -67,7 +69,7 @@ async function executeToolCall(toolCall: {
         };
       } else {
         result = {
-          toolName: name as "render_graph" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate",
+          toolName: name as "render_graph" | "trigger_checkpoint_quiz" | "highlight_graph_coordinate" | "run_simulation",
           payload: { status: "queued", instructions: parsedArgs },
         };
       }
@@ -108,7 +110,31 @@ async function streamOpenAIToSSE(
   }
 }
 
-const CEREBRAS_TOOL_INSTRUCTION = `You have access to these tools. When you need to show a graph, run a quiz, or highlight a point, embed the call in your response using this EXACT format on its own line:
+const FEATHERLESS_SYSTEM_PROMPT = `You are MathGraph, an expert AI STEM tutor covering Math, Physics, Chemistry, Statistics, and Computer Science. Teach step-by-step with clear explanations. Be proactive: whenever a concept involves equations or a function, always call render_graph — even for simple equations like y=2x+3. Use highlight_graph_coordinate to draw attention to key points. Keep explanations accessible and build intuition before formalism.
+
+For physics topics (projectile motion, pendulum, harmonic motion, kinematics), always call run_simulation instead of render_graph — the simulation shows the concept as a live animation.
+
+Quiz rules:
+- If the student explicitly asks for a quiz, test, or practice questions → always call trigger_checkpoint_quiz immediately.
+- If the student does NOT ask for a quiz → only call trigger_checkpoint_quiz after covering a complete topic across multiple exchanges. Do not quiz on simple one-off questions.
+- Do NOT call render_graph when generating a quiz. Quizzes are text/multiple-choice only — do not attach graphs to quiz responses unless the question specifically asks the student to read a graph.`;
+
+const DIFFICULTY_GUIDANCE: Record<string, string> = {
+  middle: "You are teaching a middle school student (ages 11–14). Use everyday analogies, avoid jargon, explain every symbol you use. Focus on visual intuition and concrete examples over abstract notation. Be encouraging and patient.",
+  high: "You are teaching a high school student (ages 14–18). Use proper math notation. Assume comfort with algebra and basic geometry. Explain both HOW and WHY. Connect to real-world applications. Introduce formal terms alongside intuitive explanations.",
+  college: "You are teaching a college-level student. Be rigorous with definitions. Mention conditions, edge cases, and limitations. It is appropriate to reference theorems by name, sketch proof strategies, and use precise notation. Challenge the student to think critically.",
+};
+
+const CEREBRAS_TOOL_INSTRUCTION = `You are MathGraph, an expert AI STEM tutor. You have access to these tools. Be proactive: whenever a concept involves a function or equation, embed RENDER_GRAPH automatically — even for simple expressions like y=2x+3. When showing a specific point on a graph, use HIGHLIGHT_COORDINATE. Use EXECUTE_PYTHON for numerical calculations.
+
+For physics topics (projectile motion, pendulum, harmonic motion, kinematics), use RUN_SIMULATION instead of RENDER_GRAPH — the student sees a live animation.
+
+Quiz rules:
+- If the student explicitly asks for a quiz, test, or practice questions → always call TRIGGER_QUIZ immediately.
+- If the student does NOT ask for a quiz → only call TRIGGER_QUIZ after covering a complete topic across multiple exchanges. Do not quiz on simple one-off questions.
+- Do NOT call RENDER_GRAPH when generating a quiz. Quizzes are text/multiple-choice only — do not attach graphs to quiz responses unless the question specifically asks the student to read a graph.
+
+When you need to show a graph, run a quiz, or highlight a point, embed the call in your response using this EXACT format on its own line:
 
 RENDER_GRAPH({"formulas":["y=x^2","y=5x+7"]})
 
@@ -116,7 +142,9 @@ TRIGGER_QUIZ({"title":"Quick Check","questions":[{"question":"What is the deriva
 
 HIGHLIGHT_COORDINATE({"x":1,"y":1,"animation":"pulse"})
 
-Available tools: RENDER_GRAPH, TRIGGER_QUIZ, HIGHLIGHT_COORDINATE.
+RUN_SIMULATION({"type":"projectile","params":{"angle":45,"velocity":20,"gravity":9.8}})
+
+Available tools: RENDER_GRAPH, TRIGGER_QUIZ, HIGHLIGHT_COORDINATE, RUN_SIMULATION.
 Use RENDER_GRAPH whenever you show equations or a plot — the canvas will render it visually.`;
 
 const CEREBRAS_SOLVE_INSTRUCTION = `You are a math solver. Your job in this first pass:
@@ -156,6 +184,12 @@ function parseCerebrasToolCalls(text: string): { text: string; calls: { name: st
         calls.push({ name: "execute_python", args: JSON.parse(argsStr) });
       } catch { /* malformed */ }
       return "";
+    })
+    .replace(/RUN_SIMULATION\s*\(\s*(\{[\s\S]*?\})\s*\)/g, (_match, argsStr) => {
+      try {
+        calls.push({ name: "run_simulation", args: JSON.parse(argsStr) });
+      } catch { /* malformed */ }
+      return "";
     });
   return { text: cleaned.trim(), calls };
 }
@@ -175,10 +209,10 @@ export async function POST(request: Request) {
 
       try {
         const body = (await request.json().catch(() => null)) as
-          | { messages?: unknown; provider?: string; dualPass?: boolean; enableGraph?: boolean; enableQuiz?: boolean; enablePython?: boolean }
+          | { messages?: unknown; provider?: string; dualPass?: boolean; enableGraph?: boolean; enableQuiz?: boolean; enablePython?: boolean; difficulty?: string }
           | null;
         const incomingMessages = body?.messages as
-          | ChatCompletionMessageParam[]
+          | Array<{ role: string; content: string; imageData?: string }>
           | undefined;
 
         if (!incomingMessages || !Array.isArray(incomingMessages)) {
@@ -186,15 +220,29 @@ export async function POST(request: Request) {
           return;
         }
 
-        const msgs = incomingMessages as ChatCompletionMessageParam[];
+        // Build OpenAI-shaped messages, upgrading any that carry an image.
+        const msgs: ChatCompletionMessageParam[] = incomingMessages.map((m) => {
+          if (m.imageData && m.role === "user") {
+            return {
+              role: "user",
+              content: [
+                { type: "image_url" as const, image_url: { url: m.imageData } },
+                { type: "text" as const, text: m.content || "What is shown in this image?" },
+              ],
+            };
+          }
+          return { role: m.role as "user" | "assistant", content: m.content };
+        });
         const envProvider = (process.env.AI_PROVIDER as "featherless" | "cerebras") ?? "featherless";
         const provider = (body?.provider as "featherless" | "cerebras") ?? envProvider;
         const dualPass = body?.dualPass === true;
         const enableGraph = body?.enableGraph ?? true;
         const enableQuiz = body?.enableQuiz ?? true;
         const enablePython = body?.enablePython ?? true;
-        const openai = getOpenAIClient();
-        const model = getModel();
+        const difficulty = (body?.difficulty as string) ?? "high";
+        const difficultyGuide = DIFFICULTY_GUIDANCE[difficulty] ?? DIFFICULTY_GUIDANCE.high;
+        const openai = getOpenAIClient(provider);
+        const model = getModel(provider);
 
         const availableTools = aiTools.filter((tool) => {
           const name = tool.function.name;
@@ -208,14 +256,15 @@ export async function POST(request: Request) {
           enableGraph ? "RENDER_GRAPH" : null,
           enableQuiz ? "TRIGGER_QUIZ" : null,
           enablePython ? "EXECUTE_PYTHON" : null,
+          "RUN_SIMULATION",
         ].filter(Boolean).join(", ");
 
         const cerebrasToolInstruction = cerebrasToolsEnabled
           ? CEREBRAS_TOOL_INSTRUCTION.replace(
               "Available tools: RENDER_GRAPH, TRIGGER_QUIZ, HIGHLIGHT_COORDINATE.",
               `Available tools: ${cerebrasToolsEnabled}${enableGraph ? ", HIGHLIGHT_COORDINATE" : ""}.`
-            )
-          : null;
+            ) + `\n\n${difficultyGuide}`
+          : difficultyGuide;
 
         if (provider === "cerebras") {
           if (dualPass) {
@@ -362,8 +411,13 @@ export async function POST(request: Request) {
             send({ type: "done" });
           }
         } else {
+          const featherlessSystem: ChatCompletionMessageParam = {
+            role: "system",
+            content: `${FEATHERLESS_SYSTEM_PROMPT}\n\n${difficultyGuide}`,
+          };
+
           if (dualPass) {
-            let currentMessages: ChatCompletionMessageParam[] = msgs;
+            let currentMessages: ChatCompletionMessageParam[] = [featherlessSystem, ...msgs];
 
             for (let cycle = 0; cycle < 3; cycle++) {
               const completion = await openai.chat.completions.create({
@@ -419,7 +473,7 @@ export async function POST(request: Request) {
             await streamOpenAIToSSE(explainCompletion, send);
             send({ type: "done" });
           } else {
-            let currentMessages: ChatCompletionMessageParam[] = msgs;
+            let currentMessages: ChatCompletionMessageParam[] = [featherlessSystem, ...msgs];
 
             for (let cycle = 0; cycle < 3; cycle++) {
               const completion = await openai.chat.completions.create({

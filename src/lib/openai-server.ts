@@ -25,8 +25,8 @@ const PROVIDER_CONFIGS = {
   },
 } as const;
 
-export function requireEnv(): { apiKey: string; model: string; provider: AIProvider } {
-  const provider = getProvider();
+export function requireEnv(runtimeProvider?: AIProvider): { apiKey: string; model: string; provider: AIProvider } {
+  const provider = runtimeProvider ?? getProvider();
   const apiKeyEnv = provider === "cerebras" ? "CEREBRAS_API_KEY" : "FEATHERLESS_API_KEY";
   const apiKey = process.env[apiKeyEnv];
   if (!apiKey) {
@@ -43,8 +43,8 @@ let cachedClient: OpenAI | null = null;
 let cachedApiKey: string | null = null;
 let cachedProvider: AIProvider | null = null;
 
-export function getOpenAIClient(): OpenAI {
-  const { apiKey, provider } = requireEnv();
+export function getOpenAIClient(runtimeProvider?: AIProvider): OpenAI {
+  const { apiKey, provider } = requireEnv(runtimeProvider);
   if (!cachedClient || cachedApiKey !== apiKey || cachedProvider !== provider) {
     const config = PROVIDER_CONFIGS[provider];
     cachedClient = new OpenAI({
@@ -57,6 +57,6 @@ export function getOpenAIClient(): OpenAI {
   return cachedClient;
 }
 
-export function getModel(): string {
-  return requireEnv().model;
+export function getModel(runtimeProvider?: AIProvider): string {
+  return requireEnv(runtimeProvider).model;
 }
